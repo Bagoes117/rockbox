@@ -60,6 +60,159 @@ jobs:
             --makeflags="-j$(nproc)"
           rm -f ./tools/rockboxdev-nobt.sh
 
+      - name: Apply X3II hardware, display, battery, buffer & navigation patches
+        run: |
+          python3 - << 'EOF'
+          def patch_file(path, replacements):
+              with open(path, "r", encoding="utf-8") as f:
+                  text = f.read()
+              for idx, (old, new) in enumerate(replacements, 1):
+                  cnt = text.count(old)
+                  if cnt != 1:
+                      raise SystemExit(f"ERROR: {path} patch #{idx} matched {cnt} times (expected 1)")
+                  text = text.replace(old, new, 1)
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write(text)
+              print(f"OK {path}: {len(replacements)} patch(es) applied.")
+
+          # 1. Increase audio buffer from 8 MB to 12 MB (test carefully on 32 MB RAM)
+          patch_file("tools/configure", [
+              (
+                  '    modelname="xduoox3ii"\n'
+                  '    target="XDUOO_X3II"\n'
+                  '    memory=8',
+                  '    modelname="xduoox3ii"\n'
+                  '    target="XDUOO_X3II"\n'
+                  '    memory=12',
+              ),
+          ])
+
+          # 2. Battery calibration range (stock is locked at 2000/2000/0)
+          patch_file("firmware/export/config/xduoox3ii.h", [
+              (
+                  "#define BATTERY_CAPACITY_MIN 2000  /* min. capacity selectable */",
+                  "#define BATTERY_CAPACITY_MIN 1500  /* min. capacity selectable */",
+              ),
+              (
+                  "#define BATTERY_CAPACITY_MAX 2000 /* max. capacity selectable */",
+                  "#define BATTERY_CAPACITY_MAX 3000 /* max. capacity selectable */",
+              ),
+              (
+                  "#define BATTERY_CAPACITY_INC 0   /* capacity increment */",
+                  "#define BATTERY_CAPACITY_INC 50  /* capacity increment */",
+              ),
+          ])
+
+          # 3. Battery curve 3.00V (0%) -> 4.20V (100%), disksafe 3.10V (5%)
+          patch_file("firmware/target/hosted/xduoo/powermgmt-xduoo.c", [
+              (
+                  "unsigned short battery_level_disksafe = 3443; /* 5% */",
+                  "unsigned short battery_level_disksafe = 3100; /* 5% */",
+              ),
+              (
+                  "unsigned short battery_level_shutoff = 3400; /* 0% */",
+                  "unsigned short battery_level_shutoff = 3000; /* 0% */",
+              ),
+              (
+                  "    3400, 3498, 3560, 3592, 3624, 3672, 3753, 3840, 3937, 4047, 4189",
+                  "    3000, 3360, 3500, 3570, 3624, 3672, 3753, 3840, 3940, 4060, 4200",
+              ),
+              (
+                  "      3485, 3780, 3836, 3857, 3890, 3930, 3986, 4062, 4158, 4185, 4196",
+                  "      3150, 3520, 3680, 3760, 3820, 3890, 3960, 4040, 4120, 4180, 4200",
+              ),
+          ])
+
+          # 4. Backlight default, step & instant on/off (no software fading overhead)
+          patch_file("firmware/export/config/hibylinux.h", [
+              (
+                  "#define BRIGHTNESS_STEP             5",
+                  "#define BRIGHTNESS_STEP             10",
+              ),
+              (
+                  "#define DEFAULT_BRIGHTNESS_SETTING  255",
+                  "#define DEFAULT_BRIGHTNESS_SETTING  128",
+              ),
+              (
+                  "#define CONFIG_BACKLIGHT_FADING BACKLIGHT_FADING_SW_SETTING",
+                  "#define CONFIG_BACKLIGHT_FADING BACKLIGHT_NO_FADING",
+              ),
+          ])
+
+          # 5. Navigation, keyboard UP & pocket-friendly keylock (no physical lock switch)
+          patch_file("apps/keymaps/keymap-xduoox3ii.c", [
+              # Clean release-based Keylock in Standard/List/Settings
+              (
+                  "    { ACTION_STD_KEYLOCK,     BUTTON_POWER,                     BUTTON_NONE },",
+                  "    { ACTION_STD_KEYLOCK,     BUTTON_POWER|BUTTON_REL,          BUTTON_POWER },",
+              ),
+              # Fix reversed Up/Down in WPS so Up=Prev/SeekBack and Down=Next/SeekFwd (matches lists)
+              (
+                  "    { ACTION_WPS_SKIPPREV,    BUTTON_PREV|BUTTON_REL,           BUTTON_PREV },\n"
+                  "    { ACTION_WPS_SEEKBACK,    BUTTON_PREV|BUTTON_REPEAT,        BUTTON_NONE },\n"
+                  "    { ACTION_WPS_STOPSEEK,    BUTTON_PREV|BUTTON_REL,           BUTTON_PREV|BUTTON_REPEAT },\n"
+                  "    { ACTION_WPS_SKIPNEXT,    BUTTON_NEXT|BUTTON_REL,           BUTTON_NEXT },\n"
+                  "    { ACTION_WPS_SEEKFWD,     BUTTON_NEXT|BUTTON_REPEAT,        BUTTON_NONE },\n"
+                  "    { ACTION_WPS_STOPSEEK,    BUTTON_NEXT|BUTTON_REL,           BUTTON_NEXT|BUTTON_REPEAT },",
+                  "    { ACTION_WPS_SKIPPREV,    BUTTON_NEXT|BUTTON_REL,           BUTTON_NEXT },\n"
+                  "    { ACTION_WPS_SEEKBACK,    BUTTON_NEXT|BUTTON_REPEAT,        BUTTON_NONE },\n"
+                  "    { ACTION_WPS_STOPSEEK,    BUTTON_NEXT|BUTTON_REL,           BUTTON_NEXT|BUTTON_REPEAT },\n"
+                  "    { ACTION_WPS_SKIPNEXT,    BUTTON_PREV|BUTTON_REL,           BUTTON_PREV },\n"
+                  "    { ACTION_WPS_SEEKFWD,     BUTTON_PREV|BUTTON_REPEAT,        BUTTON_NONE },\n"
+                  "    { ACTION_WPS_STOPSEEK,    BUTTON_PREV|BUTTON_REL,           BUTTON_PREV|BUTTON_REPEAT },",
+              ),
+              # Clean release-based Keylock in WPS
+              (
+                  "    { ACTION_STD_KEYLOCK,     BUTTON_POWER,                 BUTTON_NONE },",
+                  "    { ACTION_STD_KEYLOCK,     BUTTON_POWER|BUTTON_REL,          BUTTON_POWER },",
+              ),
+              # Add missing ACTION_KBD_UP in virtual keyboard (tap Option=Down, hold Option=Up)
+              (
+                  "    { ACTION_KBD_DOWN,        BUTTON_OPTION,                    BUTTON_NONE },\n"
+                  "    { ACTION_KBD_DOWN,        BUTTON_OPTION|BUTTON_REPEAT,      BUTTON_NONE },",
+                  "    { ACTION_KBD_DOWN,        BUTTON_OPTION|BUTTON_REL,         BUTTON_OPTION },\n"
+                  "    { ACTION_KBD_UP,          BUTTON_OPTION|BUTTON_REPEAT,      BUTTON_OPTION },",
+              ),
+              # Remove conflicting ACTION_TREE_STOP from Power so Power only toggles Keylock
+              (
+                  "    { ACTION_TREE_STOP,       BUTTON_POWER|BUTTON_REL,          BUTTON_POWER },\n",
+                  "",
+              ),
+              # Prevent double-trigger on Yes/No screen
+              (
+                  "    { ACTION_YESNO_ACCEPT,    BUTTON_PLAY,                      BUTTON_NONE },",
+                  "    { ACTION_YESNO_ACCEPT,    BUTTON_PLAY|BUTTON_REL,           BUTTON_PLAY },",
+              ),
+              # Keep Volume +/- active in WPS while keys are locked (no physical hold switch)
+              (
+                  "/* get_context_mapping returns a pointer to one of the above defined arrays depending on the context */\n"
+                  "const struct button_mapping* get_context_mapping(int context)\n"
+                  "{\n"
+                  "    switch (context & ~CONTEXT_LOCKED)",
+                  "static const struct button_mapping button_context_wps_locked[] = {\n"
+                  "    { ACTION_WPS_VOLUP,       BUTTON_VOL_UP,                    BUTTON_NONE },\n"
+                  "    { ACTION_WPS_VOLUP,       BUTTON_VOL_UP|BUTTON_REPEAT,      BUTTON_NONE },\n"
+                  "    { ACTION_WPS_VOLDOWN,     BUTTON_VOL_DOWN,                  BUTTON_NONE },\n"
+                  "    { ACTION_WPS_VOLDOWN,     BUTTON_VOL_DOWN|BUTTON_REPEAT,    BUTTON_NONE },\n"
+                  "    { ACTION_STD_KEYLOCK,     BUTTON_POWER|BUTTON_REL,          BUTTON_POWER },\n"
+                  "\n"
+                  "    LAST_ITEM_IN_LIST\n"
+                  "}; /* button_context_wps_locked */\n"
+                  "\n"
+                  "/* get_context_mapping returns a pointer to one of the above defined arrays depending on the context */\n"
+                  "const struct button_mapping* get_context_mapping(int context)\n"
+                  "{\n"
+                  "    if (context == (CONTEXT_WPS | CONTEXT_LOCKED))\n"
+                  "        return button_context_wps_locked;\n"
+                  "\n"
+                  "    switch (context & ~CONTEXT_LOCKED)",
+              ),
+          ])
+          EOF
+          echo "=== DIFF VERIFICATION ==="
+          git diff --stat
+          git diff
+
       - name: Configure and build Rockbox (xduoox3ii)
         run: |
           export PATH="${TC_PREFIX}/bin:${PATH}"
