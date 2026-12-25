@@ -27,21 +27,26 @@ jobs:
           sudo apt-get install -y \
             build-essential curl zip unzip perl patch gawk \
             bison flex automake libtool libtool-bin texinfo \
+            pkg-config gettext \
             libgmp-dev libmpfr-dev libmpc-dev zlib1g-dev \
             libncurses-dev python3
 
-      - name: Cache mips-linux toolchain (target y)
+      - name: Cache mips-linux toolchain (target y, no BT)
         id: cache-tc
         uses: actions/cache@v4
         with:
           path: ${{ env.TC_PREFIX }}
-          key: rockbox-tc-mipsel-linux-y-v1
+          key: rockbox-tc-mipsel-linux-y-nobt-v1
 
-      - name: Build mips-linux toolchain
+      - name: Build mips-linux toolchain (without unused BT libs)
         if: steps.cache-tc.outputs.cache-hit != 'true'
         run: |
           mkdir -p "${TC_PREFIX}"
-          ./tools/rockboxdev.sh \
+          cp ./tools/rockboxdev.sh /tmp/rockboxdev-nobt.sh
+          sed -i '/# build libffi/,/esac/{ /esac/!d }' /tmp/rockboxdev-nobt.sh
+          sed -i '/esac/i\            ;;' /tmp/rockboxdev-nobt.sh
+          chmod +x /tmp/rockboxdev-nobt.sh
+          /tmp/rockboxdev-nobt.sh \
             --target=y \
             --prefix="${TC_PREFIX}" \
             --makeflags="-j$(nproc)"
@@ -62,3 +67,9 @@ jobs:
           name: rockbox-xduoox3ii
           path: build-xduoox3ii/rockbox.zip
           retention-days: 14
+
+      - name: Show error log on failure
+        if: failure()
+        run: |
+          ls -la /tmp/rbdev-build/ || true
+          tail -n 100 /tmp/rbdev-build/*.log 2>/dev/null || true
