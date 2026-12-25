@@ -42,9 +42,17 @@ jobs:
         if: steps.cache-tc.outputs.cache-hit != 'true'
         run: |
           mkdir -p "${TC_PREFIX}"
-          cp ./tools/rockboxdev.sh /tmp/rockboxdev-nobt.sh
-          sed -i '/# build libffi/,/esac/{ /esac/!d }' /tmp/rockboxdev-nobt.sh
-          sed -i '/esac/i\            ;;' /tmp/rockboxdev-nobt.sh
+          python3 - << 'EOF'
+          with open("./tools/rockboxdev.sh") as f:
+              src = f.read()
+          start = src.index("### Everything below here is needed only for bluetooth support")
+          end = src.index("\n            ;;", start)
+          patched = src[:start] + "# (Bluetooth libs skipped for xduoox3ii)" + src[end:]
+          with open("/tmp/rockboxdev-nobt.sh", "w") as f:
+              f.write(patched)
+          print(f"Replaced {end - start} bytes cleanly.")
+          EOF
+          bash -n /tmp/rockboxdev-nobt.sh
           chmod +x /tmp/rockboxdev-nobt.sh
           /tmp/rockboxdev-nobt.sh \
             --target=y \
