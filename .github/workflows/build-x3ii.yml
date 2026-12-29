@@ -464,4 +464,250 @@ jobs:
                   "#endif\n"
                   "\n"
                   "/* Draw the album art bitmap from the given handle ID onto the given WPS.\n"
-                  "   Call with clear = true to clear the
+                  "   Call with clear = true to clear the bitmap instead of drawing it. */\n"
+                  "void draw_album_art(struct gui_wps *gwps, int handle_id, bool clear)",
+              ),
+              (
+                  "    if (!clear)\n"
+                  "    {\n"
+                  "        /* Draw the bitmap */\n"
+                  "        gwps->display->bitmap_part((fb_data*)bmp->data, 0, 0,\n"
+                  "                                    STRIDE(gwps->display->screen_type,\n"
+                  "                                        bmp->width, bmp->height),\n"
+                  "                                   x, y, width, height);",
+                  "    if (!clear)\n"
+                  "    {\n"
+                  "#if defined(XDUOO_X3II) && (LCD_DEPTH >= 16)\n"
+                  "        if (handle_id != aa_bg_last_handle)\n"
+                  "        {\n"
+                  "            x3ii_update_aa_gradient(bmp, gwps->display->screen_type);\n"
+                  "            aa_bg_last_handle = handle_id;\n"
+                  "            gwps->display->set_background(x3ii_aa_row_color(gwps->display->getheight() / 2,\n"
+                  "                                                            gwps->display->getheight()));\n"
+                  "        }\n"
+                  "#endif\n"
+                  "        /* Draw the bitmap */\n"
+                  "        gwps->display->bitmap_part((fb_data*)bmp->data, 0, 0,\n"
+                  "                                    STRIDE(gwps->display->screen_type,\n"
+                  "                                        bmp->width, bmp->height),\n"
+                  "                                   x, y, width, height);\n"
+                  "#if defined(XDUOO_X3II) && (LCD_DEPTH >= 16)\n"
+                  "        if (width >= 20 && height >= 20)\n"
+                  "            x3ii_draw_aa_round_corners(gwps->display, x, y, width, height);\n"
+                  "#endif",
+              ),
+          ])
+
+          # 12. Render vertical gradient background on full WPS refresh before drawing text/widgets
+          patch_file("apps/gui/skin_engine/skin_render.c", [
+              (
+                  "        if ((first_vp->flags & VP_FLAG_VP_SET_CLEAN) == VP_FLAG_VP_DIRTY &&\n"
+                  "            get_current_activity() == ACTIVITY_WPS) /* only clear if in WPS */\n"
+                  "        {\n"
+                  "            display->clear_viewport();\n"
+                  "        }",
+                  "        if ((first_vp->flags & VP_FLAG_VP_SET_CLEAN) == VP_FLAG_VP_DIRTY &&\n"
+                  "            get_current_activity() == ACTIVITY_WPS) /* only clear if in WPS */\n"
+                  "        {\n"
+                  "            display->clear_viewport();\n"
+                  "#if defined(XDUOO_X3II) && (LCD_DEPTH >= 16) && defined(HAVE_ALBUMART)\n"
+                  "            extern void x3ii_draw_aa_gradient_bg(struct screen *display);\n"
+                  "            x3ii_draw_aa_gradient_bg(display);\n"
+                  "#endif\n"
+                  "        }",
+              ),
+          ])
+          PYEOF
+          echo "=== DIFF VERIFICATION ==="
+          git diff --stat
+          git diff
+
+      - name: Configure and build Rockbox (xduoox3ii)
+        run: |
+          export PATH="${TC_PREFIX}/bin:${PATH}"
+          which mipsel-rockbox-linux-gnu-gcc
+          mkdir -p build-xduoox3ii
+          cd build-xduoox3ii
+          ../tools/configure --target=xduoox3ii --type=n
+          make -j$(nproc)
+          make zip
+
+      - name: Bundle Rockbox fonts (20261221) & uapp_x3ii_dynamic theme
+        run: |
+          mkdir -p /tmp/rbfonts
+          curl -fSL -o /tmp/rockbox-fonts.zip \
+            "https://download.rockbox.org/daily/fonts/rockbox-fonts-20261221.zip"
+          unzip -q /tmp/rockbox-fonts.zip -d /tmp/rbfonts
+          cd /tmp/rbfonts
+          zip -qr "${{ github.workspace }}/build-xduoox3ii/rockbox.zip" .rockbox/fonts
+
+          python3 - << 'PYEOF'
+          import os, shutil
+          from PIL import Image, ImageDraw
+
+          WORK = "/tmp/uapp_dyn"
+          shutil.rmtree(WORK, ignore_errors=True)
+          SKIN = os.path.join(WORK, ".rockbox", "wps", "uapp_x3ii_dyn")
+          WPS = os.path.join(WORK, ".rockbox", "wps")
+          THEMES = os.path.join(WORK, ".rockbox", "themes")
+          os.makedirs(SKIN, exist_ok=True)
+          os.makedirs(THEMES, exist_ok=True)
+
+          M, W, D, T = (255, 0, 255), (255, 255, 255), (165, 165, 175), (115, 115, 125)
+          def save(img, name):
+              img.convert("RGB").save(os.path.join(SKIN, name), format="BMP")
+
+          no_aa = Image.new("RGB", (172, 172), (48, 50, 60))
+          d = ImageDraw.Draw(no_aa)
+          d.ellipse((54, 90, 80, 112), fill=(86, 90, 106))
+          d.ellipse((92, 82, 118, 104), fill=(86, 90, 106))
+          d.rectangle((76, 44, 80, 102), fill=(86, 90, 106))
+          d.rectangle((114, 36, 118, 94), fill=(86, 90, 106))
+          d.polygon([(76, 44), (118, 36), (118, 48), (76, 56)], fill=(86, 90, 106))
+          save(no_aa, "no_aa.bmp")
+
+          pb_bg = Image.new("RGB", (216, 10), M)
+          ImageDraw.Draw(pb_bg).rounded_rectangle((0, 4, 215, 5), radius=1, fill=T)
+          save(pb_bg, "pb_bg.bmp")
+
+          pb_fg = Image.new("RGB", (216, 10), M)
+          ImageDraw.Draw(pb_fg).rounded_rectangle((0, 3, 215, 6), radius=1, fill=W)
+          save(pb_fg, "pb_fg.bmp")
+
+          pp = Image.new("RGB", (28, 56), M)
+          d = ImageDraw.Draw(pp)
+          d.polygon([(7, 4), (7, 23), (23, 14)], fill=W)
+          d.rectangle((7, 32, 12, 51), fill=W)
+          d.rectangle((16, 32, 21, 51), fill=W)
+          save(pp, "play_pause.bmp")
+
+          pr = Image.new("RGB", (20, 20), M)
+          d = ImageDraw.Draw(pr)
+          d.rectangle((3, 4, 5, 15), fill=W)
+          d.polygon([(16, 4), (16, 15), (6, 10)], fill=W)
+          save(pr, "prev.bmp")
+
+          nx = Image.new("RGB", (20, 20), M)
+          d = ImageDraw.Draw(nx)
+          d.polygon([(4, 4), (4, 15), (14, 10)], fill=W)
+          d.rectangle((15, 4, 17, 15), fill=W)
+          save(nx, "next.bmp")
+
+          rep = Image.new("RGB", (20, 100), M)
+          d = ImageDraw.Draw(rep)
+          for i in range(5):
+              oy = i * 20
+              c = D if i == 0 else W
+              d.line((5, oy + 6, 14, oy + 6), fill=c, width=2)
+              d.polygon([(13, oy + 3), (17, oy + 6), (13, oy + 9)], fill=c)
+              d.line((6, oy + 14, 15, oy + 14), fill=c, width=2)
+              d.polygon([(7, oy + 11), (3, oy + 14), (7, oy + 17)], fill=c)
+              d.line((4, oy + 6, 4, oy + 10), fill=c, width=2)
+              d.line((15, oy + 10, 15, oy + 14), fill=c, width=2)
+              if i == 2:
+                  d.rectangle((9, oy + 8, 11, oy + 12), fill=W)
+          save(rep, "repeat.bmp")
+
+          shuf = Image.new("RGB", (20, 40), M)
+          d = ImageDraw.Draw(shuf)
+          for i, c in enumerate((D, W)):
+              oy = i * 20
+              d.line((3, oy + 6, 7, oy + 6, 13, oy + 14, 16, oy + 14), fill=c, width=2)
+              d.line((3, oy + 14, 7, oy + 14, 13, oy + 6, 16, oy + 6), fill=c, width=2)
+              d.polygon([(14, oy + 3), (18, oy + 6), (14, oy + 9)], fill=c)
+              d.polygon([(14, oy + 11), (18, oy + 14), (14, oy + 17)], fill=c)
+          save(shuf, "shuffle.bmp")
+
+          wps_text = """# UAPP-Style Dynamic Theme for xDuoo X3II (240x320)
+          %wd
+          %Fl(2,18-Adobe-Helvetica-Bold.fnt)
+          %Fl(3,12-Adobe-Helvetica.fnt)
+          %Fl(4,10-Adobe-Helvetica.fnt)
+
+          %xl(N,no_aa.bmp,0,0)
+          %xl(P,play_pause.bmp,0,0,2)
+          %xl(B,prev.bmp,0,0)
+          %xl(F,next.bmp,0,0)
+          %xl(R,repeat.bmp,0,0,5)
+          %xl(H,shuffle.bmp,0,0,2)
+
+          %V(10,3,100,13,4)
+          %Vf(ECECF2)
+          %al%bl%%
+
+          %V(110,3,120,13,4)
+          %Vf(ECECF2)
+          %ar%?mh<HOLD  |  >%pv dB
+
+          %Cl(0,0,172,172,c,c)
+          %V(34,19,172,172,-)
+          %?C<%Cd|%xd(N)>
+
+          %V(10,196,220,22,2)
+          %Vf(FFFFFF)
+          %s%ac%?it<%it|%fn>
+
+          %V(12,220,216,15,3)
+          %Vf(E2E2EC)
+          %s%ac%?id<%id| >
+
+          %V(12,236,216,15,3)
+          %Vf(C8C8D8)
+          %s%ac%?ia<%ia|%?iA<%iA| >>
+
+          %V(12,254,216,10,-)
+          %pb(0,0,216,10,pb_fg.bmp,backdrop,pb_bg.bmp)
+
+          %V(12,264,80,12,4)
+          %Vf(DCDCE6)
+          %al%pc
+
+          %V(148,264,80,12,4)
+          %Vf(DCDCE6)
+          %ar%pt
+
+          %V(16,277,20,20,-)
+          %?mm<%xd(Ra)|%xd(Rb)|%xd(Rc)|%xd(Rd)|%xd(Re)>
+
+          %V(72,277,20,20,-)
+          %xd(B)
+
+          %V(106,273,28,28,-)
+          %?mp<%xd(Pa)|%xd(Pb)|%xd(Pa)|%xd(Pb)|%xd(Pb)>
+
+          %V(148,277,20,20,-)
+          %xd(F)
+
+          %V(204,277,20,20,-)
+          %?ps<%xd(Hb)|%xd(Ha)>
+
+          %V(8,303,224,13,4)
+          %Vf(CCCCDC)
+          %ac%fc  |  %?fk<%fk kHz|>  |  %fb kbps
+          """
+          with open(os.path.join(WPS, "uapp_x3ii_dynamic.wps"), "w", encoding="utf-8") as f:
+              f.write("\n".join(line.lstrip() for line in wps_text.splitlines()) + "\n")
+
+          cfg_text = """# UAPP-Style Dynamic Theme for xDuoo X3II (240x320)
+          wps: /.rockbox/wps/uapp_x3ii_dynamic.wps
+          font: /.rockbox/fonts/12-Adobe-Helvetica.fnt
+          foreground color: FFFFFF
+          background color: 242834
+          line selector start color: 3B4052
+          line selector end color: 2D3140
+          line selector text color: FFFFFF
+          ui viewport: -
+          statusbar: top
+          scrollbar: off
+          """
+          with open(os.path.join(THEMES, "uapp_x3ii_dynamic.cfg"), "w", encoding="utf-8") as f:
+              f.write("\n".join(line.lstrip() for line in cfg_text.splitlines()) + "\n")
+          PYEOF
+          cd /tmp/uapp_dyn
+          zip -qr "${{ github.workspace }}/build-xduoox3ii/rockbox.zip" .rockbox
+
+      - name: Upload rockbox.zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rockbox-xduoox3ii
+          path: build-xduoox3ii/rockbox.zip
