@@ -29,7 +29,7 @@ jobs:
             bison flex automake libtool libtool-bin texinfo \
             pkg-config gettext \
             libgmp-dev libmpfr-dev libmpc-dev zlib1g-dev \
-            libncurses-dev python3
+            libncurses-dev python3 python3-pil
 
       - name: Cache mips-linux toolchain (target y, no BT)
         id: cache-tc
@@ -60,7 +60,7 @@ jobs:
             --makeflags="-j$(nproc)"
           rm -f ./tools/rockboxdev-nobt.sh
 
-      - name: Apply X3II hardware, display, battery, USB, buffer & navigation patches
+      - name: Apply full X3II audit, gradient AA & optimization patchset
         run: |
           python3 - << 'EOF'
           def patch_file(path, replacements):
@@ -75,7 +75,7 @@ jobs:
                   f.write(text)
               print(f"OK {path}: {len(replacements)} patch(es) applied.")
 
-          # 1. Increase audio buffer from 8 MB to 12 MB (revert to 8 if unstable on 32 MB RAM)
+          # 1. Audio buffer 8 MB -> 12 MB (revert to 8 if OOM/unstable on 32 MB RAM)
           patch_file("tools/configure", [
               (
                   '    modelname="xduoox3ii"\n'
@@ -87,7 +87,7 @@ jobs:
               ),
           ])
 
-          # 2. Battery calibration range (stock is locked at 2000/2000/0)
+          # 2. Unlock battery capacity calibration range (stock locked at 2000/2000/0)
           patch_file("firmware/export/config/xduoox3ii.h", [
               (
                   "#define BATTERY_CAPACITY_MIN 2000  /* min. capacity selectable */",
@@ -103,7 +103,108 @@ jobs:
               ),
           ])
 
-          # 3. Battery glitch rejection + 8-sample moving average (power-linux.c)
+          # 3. Backlight default, step & instant on/off (no software fading overhead)
+          patch_file("firmware/export/config/hibylinux.h", [
+              (
+                  "#define BRIGHTNESS_STEP             5",
+                  "#define BRIGHTNESS_STEP             10",
+              ),
+              (
+                  "#define DEFAULT_BRIGHTNESS_SETTING  255",
+                  "#define DEFAULT_BRIGHTNESS_SETTING  128",
+              ),
+              (
+                  "#define CONFIG_BACKLIGHT_FADING BACKLIGHT_FADING_SW_SETTING",
+                  "#define CONFIG_BACKLIGHT_FADING BACKLIGHT_NO_FADING",
+              ),
+          ])
+
+          # 4. Prevent bright flash on boot by setting brightness before turning backlight on
+          patch_file("firmware/target/hosted/backlight-unix.c", [
+              (
+                  "    backlight_hw_on();\n"
+                  "    backlight_hw_brightness(DEFAULT_BRIGHTNESS_SETTING);",
+                  "    backlight_hw_brightness(DEFAULT_BRIGHTNESS_SETTING);\n"
+                  "    backlight_hw_on();",
+              ),
+          ])
+
+          # 5. Fix munmap length mismatch & broken ioctl(fd, FB_BLANK_*) calls
+          #    (Keep PWM backlight-only sleep on X3II to avoid Ingenic X1000 DMA wake freeze)
+          patch_file("firmware/target/hosted/lcd-linuxfb.c", [
+              (
+                  "    munmap(framebuffer, FRAMEBUFFER_SIZE);",
+                  "    munmap(framebuffer, finfo.smem_len);",
+              ),
+              (
+                  "    if (on) {\n"
+                  "        send_event(LCD_EVENT_ACTIVATION, NULL);\n"
+                  "        ioctl(fd, FB_BLANK_UNBLANK);\n"
+                  "    } else {\n"
+                  "        memset(framebuffer, 0, finfo.smem_len);\n"
+                  "        redraw();\n"
+                  "        ioctl(fd, FB_BLANK_POWERDOWN);\n"
+                  "    }",
+                  "    if (on) {\n"
+                  "        send_event(LCD_EVENT_ACTIVATION, NULL);\n"
+                  "#if !defined(XDUOO_X3II)\n"
+                  "        ioctl(fd, FBIOBLANK, FB_BLANK_UNBLANK);\n"
+                  "#endif\n"
+                  "    } else {\n"
+                  "        memset(framebuffer, 0, finfo.smem_len);\n"
+                  "        redraw();\n"
+                  "#if !defined(XDUOO_X3II)\n"
+                  "        ioctl(fd, FBIOBLANK, FB_BLANK_POWERDOWN);\n"
+                  "#endif\n"
+                  "    }",
+              ),
+          ])
+
+          # 6. Fix poll() == -1 infinite loop risk (EINTR) in input event loop
+          patch_file("firmware/target/hosted/button-devinput.c", [
+              (
+                  "    while(poll(poll_fds, num_devices, 0)) {",
+                  "    while(poll(poll_fds, num_devices, 0) > 0) {",
+              ),
+          ])
+
+          # 7. Fix errno == -EBUSY bug & gate USB Mode behind holding Option/Menu on plug-in
+          patch_file("firmware/target/hosted/usb-hiby.c", [
+              (
+                  '#include "power.h"',
+                  '#include "power.h"\n#include "button.h"',
+              ),
+              (
+                  "int usb_detect(void)\n"
+                  "{\n"
+                  "    return power_input_status() == POWER_INPUT_USB_CHARGER ? USB_INSERTED : USB_EXTRACTED;\n"
+                  "}",
+                  "int usb_detect(void)\n"
+                  "{\n"
+                  "#if defined(XDUOO_X3II) && !defined(BOOTLOADER)\n"
+                  "    static bool last_power = false;\n"
+                  "    static bool usb_mode_allowed = false;\n"
+                  "    bool power_now = (power_input_status() == POWER_INPUT_USB_CHARGER);\n"
+                  "\n"
+                  "    if (power_now && !last_power)\n"
+                  "        usb_mode_allowed = (button_status() & BUTTON_OPTION) != 0;\n"
+                  "    else if (!power_now)\n"
+                  "        usb_mode_allowed = false;\n"
+                  "\n"
+                  "    last_power = power_now;\n"
+                  "    return usb_mode_allowed ? USB_INSERTED : USB_EXTRACTED;\n"
+                  "#else\n"
+                  "    return power_input_status() == POWER_INPUT_USB_CHARGER ? USB_INSERTED : USB_EXTRACTED;\n"
+                  "#endif\n"
+                  "}",
+              ),
+              (
+                  "            if (rval == 0 || errno == -EBUSY)",
+                  "            if (rval == 0 || errno == EBUSY)",
+              ),
+          ])
+
+          # 8. Battery glitch rejection + 8-sample moving average (power-linux.c)
           patch_file("firmware/target/hosted/power-linux.c", [
               (
                   "#if (CONFIG_BATTERY_MEASURE & VOLTAGE_MEASURE)\n"
@@ -153,7 +254,7 @@ jobs:
               ),
           ])
 
-          # 4. Accurate measured X3II 10-100% curve with 3.00V shutoff & 3.10V disksafe
+          # 9. Measured X3II 10-100% curve with 3.00V shutoff & 3.10V disksafe
           patch_file("firmware/target/hosted/xduoo/powermgmt-xduoo.c", [
               (
                   "unsigned short battery_level_disksafe = 3443; /* 5% */",
@@ -173,62 +274,12 @@ jobs:
               ),
           ])
 
-          # 5. Backlight default, step & instant on/off (no software fading overhead)
-          patch_file("firmware/export/config/hibylinux.h", [
-              (
-                  "#define BRIGHTNESS_STEP             5",
-                  "#define BRIGHTNESS_STEP             10",
-              ),
-              (
-                  "#define DEFAULT_BRIGHTNESS_SETTING  255",
-                  "#define DEFAULT_BRIGHTNESS_SETTING  128",
-              ),
-              (
-                  "#define CONFIG_BACKLIGHT_FADING BACKLIGHT_FADING_SW_SETTING",
-                  "#define CONFIG_BACKLIGHT_FADING BACKLIGHT_NO_FADING",
-              ),
-          ])
-
-          # 6. Enter USB Mode only when Option/Menu is held while plugging in cable
-          patch_file("firmware/target/hosted/usb-hiby.c", [
-              (
-                  '#include "power.h"',
-                  '#include "power.h"\n#include "button.h"',
-              ),
-              (
-                  "int usb_detect(void)\n"
-                  "{\n"
-                  "    return power_input_status() == POWER_INPUT_USB_CHARGER ? USB_INSERTED : USB_EXTRACTED;\n"
-                  "}",
-                  "int usb_detect(void)\n"
-                  "{\n"
-                  "#if defined(XDUOO_X3II) && !defined(BOOTLOADER)\n"
-                  "    static bool last_power = false;\n"
-                  "    static bool usb_mode_allowed = false;\n"
-                  "    bool power_now = (power_input_status() == POWER_INPUT_USB_CHARGER);\n"
-                  "\n"
-                  "    if (power_now && !last_power)\n"
-                  "        usb_mode_allowed = (button_status() & BUTTON_OPTION) != 0;\n"
-                  "    else if (!power_now)\n"
-                  "        usb_mode_allowed = false;\n"
-                  "\n"
-                  "    last_power = power_now;\n"
-                  "    return usb_mode_allowed ? USB_INSERTED : USB_EXTRACTED;\n"
-                  "#else\n"
-                  "    return power_input_status() == POWER_INPUT_USB_CHARGER ? USB_INSERTED : USB_EXTRACTED;\n"
-                  "#endif\n"
-                  "}",
-              ),
-          ])
-
-          # 7. Navigation, keyboard UP & pocket-friendly keylock (no physical lock switch)
+          # 10. Navigation, keyboard UP & pocket-friendly keylock (no physical lock switch)
           patch_file("apps/keymaps/keymap-xduoox3ii.c", [
-              # Clean release-based Keylock in Standard/List/Settings
               (
                   "    { ACTION_STD_KEYLOCK,     BUTTON_POWER,                     BUTTON_NONE },",
                   "    { ACTION_STD_KEYLOCK,     BUTTON_POWER|BUTTON_REL,          BUTTON_POWER },",
               ),
-              # Fix reversed Up/Down in WPS so Up=Prev/SeekBack and Down=Next/SeekFwd (matches lists)
               (
                   "    { ACTION_WPS_SKIPPREV,    BUTTON_PREV|BUTTON_REL,           BUTTON_PREV },\n"
                   "    { ACTION_WPS_SEEKBACK,    BUTTON_PREV|BUTTON_REPEAT,        BUTTON_NONE },\n"
@@ -243,29 +294,24 @@ jobs:
                   "    { ACTION_WPS_SEEKFWD,     BUTTON_PREV|BUTTON_REPEAT,        BUTTON_NONE },\n"
                   "    { ACTION_WPS_STOPSEEK,    BUTTON_PREV|BUTTON_REL,           BUTTON_PREV|BUTTON_REPEAT },",
               ),
-              # Clean release-based Keylock in WPS
               (
                   "    { ACTION_STD_KEYLOCK,     BUTTON_POWER,                 BUTTON_NONE },",
                   "    { ACTION_STD_KEYLOCK,     BUTTON_POWER|BUTTON_REL,          BUTTON_POWER },",
               ),
-              # Add missing ACTION_KBD_UP in virtual keyboard (tap Option=Down, hold Option=Up)
               (
                   "    { ACTION_KBD_DOWN,        BUTTON_OPTION,                    BUTTON_NONE },\n"
                   "    { ACTION_KBD_DOWN,        BUTTON_OPTION|BUTTON_REPEAT,      BUTTON_NONE },",
                   "    { ACTION_KBD_DOWN,        BUTTON_OPTION|BUTTON_REL,         BUTTON_OPTION },\n"
                   "    { ACTION_KBD_UP,          BUTTON_OPTION|BUTTON_REPEAT,      BUTTON_OPTION },",
               ),
-              # Remove conflicting ACTION_TREE_STOP from Power so Power only toggles Keylock
               (
                   "    { ACTION_TREE_STOP,       BUTTON_POWER|BUTTON_REL,          BUTTON_POWER },\n",
                   "",
               ),
-              # Prevent double-trigger on Yes/No screen
               (
                   "    { ACTION_YESNO_ACCEPT,    BUTTON_PLAY,                      BUTTON_NONE },",
                   "    { ACTION_YESNO_ACCEPT,    BUTTON_PLAY|BUTTON_REL,           BUTTON_PLAY },",
               ),
-              # Keep Volume +/- active in WPS while keys are locked (no physical hold switch)
               (
                   "/* get_context_mapping returns a pointer to one of the above defined arrays depending on the context */\n"
                   "const struct button_mapping* get_context_mapping(int context)\n"
@@ -290,6 +336,170 @@ jobs:
                   "    switch (context & ~CONTEXT_LOCKED)",
               ),
           ])
+
+          # 11. 16x16 album-art dominant color -> vertical gradient (58% top / 36% bottom) + 8px rounded corners
+          patch_file("apps/gui/skin_engine/skin_display.c", [
+              (
+                  "#ifdef HAVE_ALBUMART\n"
+                  "/* Draw the album art bitmap from the given handle ID onto the given WPS.\n"
+                  "   Call with clear = true to clear the bitmap instead of drawing it. */\n"
+                  "void draw_album_art(struct gui_wps *gwps, int handle_id, bool clear)",
+                  "#ifdef HAVE_ALBUMART\n"
+                  "#if defined(XDUOO_X3II) && (LCD_DEPTH >= 16)\n"
+                  "static int aa_bg_last_handle = -2;\n"
+                  "static unsigned char aa_top_rgb[3] = { 48, 52, 62 };\n"
+                  "static unsigned char aa_bot_rgb[3] = { 24, 26, 34 };\n"
+                  "\n"
+                  "static unsigned x3ii_aa_row_color(int y, int h)\n"
+                  "{\n"
+                  "    if (y < 0) y = 0;\n"
+                  "    if (h < 2) h = 2;\n"
+                  "    if (y >= h) y = h - 1;\n"
+                  "    unsigned r = (unsigned)aa_top_rgb[0] + ((int)(aa_bot_rgb[0] - aa_top_rgb[0]) * y) / (h - 1);\n"
+                  "    unsigned g = (unsigned)aa_top_rgb[1] + ((int)(aa_bot_rgb[1] - aa_top_rgb[1]) * y) / (h - 1);\n"
+                  "    unsigned b = (unsigned)aa_top_rgb[2] + ((int)(aa_bot_rgb[2] - aa_top_rgb[2]) * y) / (h - 1);\n"
+                  "    return LCD_RGBPACK(r, g, b);\n"
+                  "}\n"
+                  "\n"
+                  "void x3ii_draw_aa_gradient_bg(struct screen *display)\n"
+                  "{\n"
+                  "    int w = display->getwidth();\n"
+                  "    int h = display->getheight();\n"
+                  "    unsigned prev_fg = display->get_foreground();\n"
+                  "    for (int y = 0; y < h; y++)\n"
+                  "    {\n"
+                  "        display->set_foreground(x3ii_aa_row_color(y, h));\n"
+                  "        display->hline(0, w - 1, y);\n"
+                  "    }\n"
+                  "    display->set_foreground(prev_fg);\n"
+                  "}\n"
+                  "\n"
+                  "static void x3ii_update_aa_gradient(const struct bitmap *bmp, int screen_type)\n"
+                  "{\n"
+                  "    const fb_data *pixels = (const fb_data *)bmp->data;\n"
+                  "    int stride = STRIDE(screen_type, bmp->width, bmp->height);\n"
+                  "    unsigned long sum_r = 0, sum_g = 0, sum_b = 0, wsum = 0;\n"
+                  "    int step_x = bmp->width / 16;\n"
+                  "    int step_y = bmp->height / 16;\n"
+                  "    if (step_x < 1) step_x = 1;\n"
+                  "    if (step_y < 1) step_y = 1;\n"
+                  "\n"
+                  "    for (int sy = step_y / 2; sy < bmp->height; sy += step_y)\n"
+                  "    {\n"
+                  "        for (int sx = step_x / 2; sx < bmp->width; sx += step_x)\n"
+                  "        {\n"
+                  "            fb_data px = pixels[sy * stride + sx];\n"
+                  "            unsigned r = RGB_UNPACK_RED(px);\n"
+                  "            unsigned g = RGB_UNPACK_GREEN(px);\n"
+                  "            unsigned b = RGB_UNPACK_BLUE(px);\n"
+                  "            unsigned mx = MAX(r, MAX(g, b));\n"
+                  "            unsigned mn = MIN(r, MIN(g, b));\n"
+                  "            unsigned w = 1 + ((mx - mn) >> 4);\n"
+                  "            sum_r += r * w;\n"
+                  "            sum_g += g * w;\n"
+                  "            sum_b += b * w;\n"
+                  "            wsum += w;\n"
+                  "        }\n"
+                  "    }\n"
+                  "\n"
+                  "    if (wsum == 0)\n"
+                  "        return;\n"
+                  "\n"
+                  "    unsigned avg_r = (unsigned)(sum_r / wsum);\n"
+                  "    unsigned avg_g = (unsigned)(sum_g / wsum);\n"
+                  "    unsigned avg_b = (unsigned)(sum_b / wsum);\n"
+                  "\n"
+                  "    /* Top 58%, Bottom 36% with safe contrast clamps for white text */\n"
+                  "    int tr = (int)(avg_r * 58 / 100), tg = (int)(avg_g * 58 / 100), tb = (int)(avg_b * 58 / 100);\n"
+                  "    int br = (int)(avg_r * 36 / 100), bg = (int)(avg_g * 36 / 100), bb = (int)(avg_b * 36 / 100);\n"
+                  "    if (tr < 26) tr = 26; if (tg < 28) tg = 28; if (tb < 34) tb = 34;\n"
+                  "    if (tr > 138) tr = 138; if (tg > 138) tg = 138; if (tb > 144) tb = 144;\n"
+                  "    if (br < 16) br = 16; if (bg < 17) bg = 17; if (bb < 22) bb = 22;\n"
+                  "    if (br > 92) br = 92; if (bg > 92) bg = 92; if (bb > 98) bb = 98;\n"
+                  "\n"
+                  "    aa_top_rgb[0] = tr; aa_top_rgb[1] = tg; aa_top_rgb[2] = tb;\n"
+                  "    aa_bot_rgb[0] = br; aa_bot_rgb[1] = bg; aa_bot_rgb[2] = bb;\n"
+                  "}\n"
+                  "\n"
+                  "static void x3ii_draw_aa_round_corners(struct screen *display, int x, int y, int w, int h)\n"
+                  "{\n"
+                  "    static const unsigned char inset[8] = { 8, 5, 4, 3, 2, 1, 1, 0 };\n"
+                  "    int disp_h = display->getheight();\n"
+                  "    unsigned prev_fg = display->get_foreground();\n"
+                  "\n"
+                  "    for (int i = 0; i < 8; i++)\n"
+                  "    {\n"
+                  "        int n = inset[i];\n"
+                  "        if (n <= 0) continue;\n"
+                  "        int yt = y + i;\n"
+                  "        int yb = y + h - 1 - i;\n"
+                  "\n"
+                  "        display->set_foreground(x3ii_aa_row_color(yt, disp_h));\n"
+                  "        display->hline(x, x + n - 1, yt);\n"
+                  "        display->hline(x + w - n, x + w - 1, yt);\n"
+                  "\n"
+                  "        display->set_foreground(x3ii_aa_row_color(yb, disp_h));\n"
+                  "        display->hline(x, x + n - 1, yb);\n"
+                  "        display->hline(x + w - n, x + w - 1, yb);\n"
+                  "    }\n"
+                  "    display->set_foreground(prev_fg);\n"
+                  "}\n"
+                  "#endif\n"
+                  "\n"
+                  "/* Draw the album art bitmap from the given handle ID onto the given WPS.\n"
+                  "   Call with clear = true to clear the bitmap instead of drawing it. */\n"
+                  "void draw_album_art(struct gui_wps *gwps, int handle_id, bool clear)",
+              ),
+              (
+                  "    if (!clear)\n"
+                  "    {\n"
+                  "        /* Draw the bitmap */\n"
+                  "        gwps->display->bitmap_part((fb_data*)bmp->data, 0, 0,\n"
+                  "                                    STRIDE(gwps->display->screen_type,\n"
+                  "                                        bmp->width, bmp->height),\n"
+                  "                                   x, y, width, height);",
+                  "    if (!clear)\n"
+                  "    {\n"
+                  "#if defined(XDUOO_X3II) && (LCD_DEPTH >= 16)\n"
+                  "        if (handle_id != aa_bg_last_handle)\n"
+                  "        {\n"
+                  "            x3ii_update_aa_gradient(bmp, gwps->display->screen_type);\n"
+                  "            aa_bg_last_handle = handle_id;\n"
+                  "            gwps->display->set_background(x3ii_aa_row_color(gwps->display->getheight() / 2,\n"
+                  "                                                            gwps->display->getheight()));\n"
+                  "        }\n"
+                  "#endif\n"
+                  "        /* Draw the bitmap */\n"
+                  "        gwps->display->bitmap_part((fb_data*)bmp->data, 0, 0,\n"
+                  "                                    STRIDE(gwps->display->screen_type,\n"
+                  "                                        bmp->width, bmp->height),\n"
+                  "                                   x, y, width, height);\n"
+                  "#if defined(XDUOO_X3II) && (LCD_DEPTH >= 16)\n"
+                  "        if (width >= 20 && height >= 20)\n"
+                  "            x3ii_draw_aa_round_corners(gwps->display, x, y, width, height);\n"
+                  "#endif",
+              ),
+          ])
+
+          # 12. Render vertical gradient background on full WPS refresh before drawing text/widgets
+          patch_file("apps/gui/skin_engine/skin_render.c", [
+              (
+                  "        if ((first_vp->flags & VP_FLAG_VP_SET_CLEAN) == VP_FLAG_VP_DIRTY &&\n"
+                  "            get_current_activity() == ACTIVITY_WPS) /* only clear if in WPS */\n"
+                  "        {\n"
+                  "            display->clear_viewport();\n"
+                  "        }",
+                  "        if ((first_vp->flags & VP_FLAG_VP_SET_CLEAN) == VP_FLAG_VP_DIRTY &&\n"
+                  "            get_current_activity() == ACTIVITY_WPS) /* only clear if in WPS */\n"
+                  "        {\n"
+                  "            display->clear_viewport();\n"
+                  "#if defined(XDUOO_X3II) && (LCD_DEPTH >= 16) && defined(HAVE_ALBUMART)\n"
+                  "            extern void x3ii_draw_aa_gradient_bg(struct screen *display);\n"
+                  "            x3ii_draw_aa_gradient_bg(display);\n"
+                  "#endif\n"
+                  "        }",
+              ),
+          ])
           EOF
           echo "=== DIFF VERIFICATION ==="
           git diff --stat
@@ -305,15 +515,70 @@ jobs:
           make -j$(nproc)
           make zip
 
-      - name: Upload rockbox.zip
-        uses: actions/upload-artifact@v4
-        with:
-          name: rockbox-xduoox3ii
-          path: build-xduoox3ii/rockbox.zip
-          retention-days: 14
-
-      - name: Show error log on failure
-        if: failure()
+      - name: Bundle Rockbox fonts (20261221) & uapp_x3ii_dynamic theme
         run: |
-          ls -la /tmp/rbdev-build/ || true
-          tail -n 100 /tmp/rbdev-build/*.log 2>/dev/null || true
+          mkdir -p /tmp/rbfonts
+          curl -fSL -o /tmp/rockbox-fonts.zip \
+            "https://download.rockbox.org/daily/fonts/rockbox-fonts-20261221.zip"
+          unzip -q /tmp/rockbox-fonts.zip -d /tmp/rbfonts
+          cd /tmp/rbfonts
+          zip -qr "${{ github.workspace }}/build-xduoox3ii/rockbox.zip" .rockbox/fonts
+
+          python3 - << 'EOF'
+          import os, shutil
+          from PIL import Image, ImageDraw
+
+          WORK = "/tmp/uapp_dyn"
+          shutil.rmtree(WORK, ignore_errors=True)
+          SKIN = os.path.join(WORK, ".rockbox", "wps", "uapp_x3ii_dyn")
+          WPS = os.path.join(WORK, ".rockbox", "wps")
+          THEMES = os.path.join(WORK, ".rockbox", "themes")
+          os.makedirs(SKIN, exist_ok=True)
+          os.makedirs(THEMES, exist_ok=True)
+
+          M, W, D, T = (255, 0, 255), (255, 255, 255), (165, 165, 175), (115, 115, 125)
+          def save(img, name):
+              img.convert("RGB").save(os.path.join(SKIN, name), format="BMP")
+
+          no_aa = Image.new("RGB", (172, 172), (48, 50, 60))
+          d = ImageDraw.Draw(no_aa)
+          d.ellipse((54, 90, 80, 112), fill=(86, 90, 106))
+          d.ellipse((92, 82, 118, 104), fill=(86, 90, 106))
+          d.rectangle((76, 44, 80, 102), fill=(86, 90, 106))
+          d.rectangle((114, 36, 118, 94), fill=(86, 90, 106))
+          d.polygon([(76, 44), (118, 36), (118, 48), (76, 56)], fill=(86, 90, 106))
+          save(no_aa, "no_aa.bmp")
+
+          pb_bg = Image.new("RGB", (216, 10), M)
+          ImageDraw.Draw(pb_bg).rounded_rectangle((0, 4, 215, 5), radius=1, fill=T)
+          save(pb_bg, "pb_bg.bmp")
+
+          pb_fg = Image.new("RGB", (216, 10), M)
+          ImageDraw.Draw(pb_fg).rounded_rectangle((0, 3, 215, 6), radius=1, fill=W)
+          save(pb_fg, "pb_fg.bmp")
+
+          pp = Image.new("RGB", (28, 56), M)
+          d = ImageDraw.Draw(pp)
+          d.polygon([(7, 4), (7, 23), (23, 14)], fill=W)
+          d.rectangle((7, 32, 12, 51), fill=W)
+          d.rectangle((16, 32, 21, 51), fill=W)
+          save(pp, "play_pause.bmp")
+
+          pr = Image.new("RGB", (20, 20), M)
+          d = ImageDraw.Draw(pr)
+          d.rectangle((3, 4, 5, 15), fill=W)
+          d.polygon([(16, 4), (16, 15), (6, 10)], fill=W)
+          save(pr, "prev.bmp")
+
+          nx = Image.new("RGB", (20, 20), M)
+          d = ImageDraw.Draw(nx)
+          d.polygon([(4, 4), (4, 15), (14, 10)], fill=W)
+          d.rectangle((15, 4, 17, 15), fill=W)
+          save(nx, "next.bmp")
+
+          rep = Image.new("RGB", (20, 100), M)
+          d = ImageDraw.Draw(rep)
+          for i in range(5):
+              oy = i * 20
+              c = D if i == 0
+        
