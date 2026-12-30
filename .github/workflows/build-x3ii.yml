@@ -411,17 +411,23 @@ jobs:
                   "    return v;\n"
                   "}\n"
                   "\n"
+                  "static int x3ii_lerp_smooth(int a, int b, int s)\n"
+                  "{\n"
+                  "    int d = (b - a) * s;\n"
+                  "    return a + (d >= 0 ? (d + 128) >> 8 : -((-d + 128) >> 8));\n"
+                  "}\n"
+                  "\n"
                   "static unsigned x3ii_aa_row_color(int y, int h)\n"
                   "{\n"
                   "    if (h < 2)\n"
                   "        h = 2;\n"
                   "    y = x3ii_clamp(y, 0, h - 1);\n"
-                  "    unsigned r = (unsigned)((int)aa_top_rgb[0] +\n"
-                  "                            (((int)aa_bot_rgb[0] - (int)aa_top_rgb[0]) * y) / (h - 1));\n"
-                  "    unsigned g = (unsigned)((int)aa_top_rgb[1] +\n"
-                  "                            (((int)aa_bot_rgb[1] - (int)aa_top_rgb[1]) * y) / (h - 1));\n"
-                  "    unsigned b = (unsigned)((int)aa_top_rgb[2] +\n"
-                  "                            (((int)aa_bot_rgb[2] - (int)aa_top_rgb[2]) * y) / (h - 1));\n"
+                  "    /* Smoothstep S-curve 3t^2 - 2t^3 in [0..256] for softer top/bottom transitions */\n"
+                  "    int t = (y * 256) / (h - 1);\n"
+                  "    int s = (t * t * (768 - 2 * t)) >> 16;\n"
+                  "    unsigned r = (unsigned)x3ii_clamp(x3ii_lerp_smooth((int)aa_top_rgb[0], (int)aa_bot_rgb[0], s), 0, 255);\n"
+                  "    unsigned g = (unsigned)x3ii_clamp(x3ii_lerp_smooth((int)aa_top_rgb[1], (int)aa_bot_rgb[1], s), 0, 255);\n"
+                  "    unsigned b = (unsigned)x3ii_clamp(x3ii_lerp_smooth((int)aa_top_rgb[2], (int)aa_bot_rgb[2], s), 0, 255);\n"
                   "    return LCD_RGBPACK(r, g, b);\n"
                   "}\n"
                   "\n"
@@ -499,13 +505,13 @@ jobs:
                   "    unsigned avg_b = (unsigned)(sum_b / wsum);\n"
                   "\n"
                   "    unsigned char nt[3], nb[3];\n"
-                  "    /* Top 58%, Bottom 36% with safe contrast clamps for white text */\n"
-                  "    nt[0] = (unsigned char)x3ii_clamp((int)(avg_r * 58 / 100), 26, 138);\n"
-                  "    nt[1] = (unsigned char)x3ii_clamp((int)(avg_g * 58 / 100), 28, 138);\n"
-                  "    nt[2] = (unsigned char)x3ii_clamp((int)(avg_b * 58 / 100), 34, 144);\n"
-                  "    nb[0] = (unsigned char)x3ii_clamp((int)(avg_r * 36 / 100), 16, 92);\n"
-                  "    nb[1] = (unsigned char)x3ii_clamp((int)(avg_g * 36 / 100), 17, 92);\n"
-                  "    nb[2] = (unsigned char)x3ii_clamp((int)(avg_b * 36 / 100), 22, 98);\n"
+                  "    /* Top 52%, Bottom 26% with calmer, richer clamps for smoother contrast */\n"
+                  "    nt[0] = (unsigned char)x3ii_clamp((int)(avg_r * 52 / 100), 24, 128);\n"
+                  "    nt[1] = (unsigned char)x3ii_clamp((int)(avg_g * 52 / 100), 26, 128);\n"
+                  "    nt[2] = (unsigned char)x3ii_clamp((int)(avg_b * 52 / 100), 30, 134);\n"
+                  "    nb[0] = (unsigned char)x3ii_clamp((int)(avg_r * 26 / 100), 14, 72);\n"
+                  "    nb[1] = (unsigned char)x3ii_clamp((int)(avg_g * 26 / 100), 15, 72);\n"
+                  "    nb[2] = (unsigned char)x3ii_clamp((int)(avg_b * 26 / 100), 18, 78);\n"
                   "\n"
                   "    bool changed = (nt[0] != aa_top_rgb[0] || nt[1] != aa_top_rgb[1] || nt[2] != aa_top_rgb[2] ||\n"
                   "                    nb[0] != aa_bot_rgb[0] || nb[1] != aa_bot_rgb[1] || nb[2] != aa_bot_rgb[2]);\n"
@@ -1953,16 +1959,16 @@ jobs:
           %xl(H,shuffle.bmp,0,0,2)
           %xl(G,pb_bg.bmp,0,0)
 
-          %V(10,3,100,13,4)
+          %V(10,3,100,15,3)
           %Vf(ECECF2)
           %al%bl%%
 
-          %V(110,3,120,13,4)
+          %V(110,3,120,15,3)
           %Vf(ECECF2)
           %ar%?mh<HOLD  |  >%pv dB
 
-          %Cl(0,0,172,172,c,c)
-          %V(34,19,172,172,-)
+          %Cl(0,0,168,168,c,c)
+          %V(36,21,168,168,-)
           %?C<%Cd|%xd(N)>
 
           %V(10,196,220,22,2)
