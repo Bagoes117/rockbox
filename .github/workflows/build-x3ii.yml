@@ -636,6 +636,36 @@ jobs:
                   "        display->set_drawmode(DRMODE_SOLID);",
               ),
               (
+                  "/* clears the area where the image was shown */\n"
+                  "void clear_image_pos(struct gui_wps *gwps, struct gui_img *img)\n"
+                  "{\n"
+                  "    if(!gwps)\n"
+                  "        return;\n"
+                  "    gwps->display->set_drawmode(DRMODE_SOLID|DRMODE_INVERSEVID);\n"
+                  "    gwps->display->fillrect(img->x, img->y, img->bm.width, img->subimage_height);\n"
+                  "    gwps->display->set_drawmode(DRMODE_SOLID);\n"
+                  "}",
+                  "/* clears the area where the image was shown */\n"
+                  "void clear_image_pos(struct gui_wps *gwps, struct gui_img *img)\n"
+                  "{\n"
+                  "    if(!gwps)\n"
+                  "        return;\n"
+                  "#if defined(XDUOO_X3II) && (LCD_DEPTH >= 16) && defined(HAVE_ALBUMART)\n"
+                  "    if (get_current_activity() == ACTIVITY_WPS)\n"
+                  "    {\n"
+                  "        extern void x3ii_draw_aa_gradient_subrect(struct screen *display, int x, int y, int w, int h);\n"
+                  "        x3ii_draw_aa_gradient_subrect(gwps->display, img->x, img->y,\n"
+                  "                                      img->bm.width, img->subimage_height);\n"
+                  "        gwps->display->set_drawmode(DRMODE_SOLID);\n"
+                  "        return;\n"
+                  "    }\n"
+                  "#endif\n"
+                  "    gwps->display->set_drawmode(DRMODE_SOLID|DRMODE_INVERSEVID);\n"
+                  "    gwps->display->fillrect(img->x, img->y, img->bm.width, img->subimage_height);\n"
+                  "    gwps->display->set_drawmode(DRMODE_SOLID);\n"
+                  "}",
+              ),
+              (
                   "    if (!clear)\n"
                   "    {\n"
                   "        /* Draw the bitmap */\n"
@@ -1409,8 +1439,13 @@ jobs:
           SKIN = os.path.join(WORK, ".rockbox", "wps", "uapp_x3ii_dynamic")
           WPS = os.path.join(WORK, ".rockbox", "wps")
           THEMES = os.path.join(WORK, ".rockbox", "themes")
+          ICONS = os.path.join(WORK, ".rockbox", "icons")
           os.makedirs(SKIN, exist_ok=True)
           os.makedirs(THEMES, exist_ok=True)
+          os.makedirs(ICONS, exist_ok=True)
+          REPO = os.environ["GITHUB_WORKSPACE"]
+          for ic_name in ("tango_icons.18x18.bmp", "tango_icons_viewers.18x18.bmp"):
+              shutil.copy2(os.path.join(REPO, "icons", ic_name), os.path.join(ICONS, ic_name))
 
           M, W, D, T = (255, 0, 255), (255, 255, 255), (165, 165, 175), (115, 115, 125)
           def save(img, name):
@@ -1550,12 +1585,16 @@ jobs:
 
           cfg_text = """# UAPP-Style Dynamic Theme for xDuoo X3II (240x320)
           wps: /.rockbox/wps/uapp_x3ii_dynamic.wps
-          font: /.rockbox/fonts/12-Adobe-Helvetica.fnt
+          font: /.rockbox/fonts/18-Adobe-Helvetica.fnt
+          iconset: /.rockbox/icons/tango_icons.18x18.bmp
+          viewers iconset: /.rockbox/icons/tango_icons_viewers.18x18.bmp
           foreground color: FFFFFF
           background color: 242834
-          line selector start color: 3B4052
-          line selector end color: 2D3140
+          line selector type: bar (gradient)
+          line selector start color: 4A6080
+          line selector end color: 2E3B52
           line selector text color: FFFFFF
+          filetype colours: flac=FFFFFF,dsf=FFD88A,dff=FFD88A,iso=FFD88A,mp3=E8E8F0,m4a=E8E8F0,aac=E8E8F0,opus=D8F0E8,ogg=D8F0E8,wav=FFFFFF,wv=FFFFFF,ape=FFFFFF,alac=FFFFFF,m3u=8CE0D8,m3u8=8CE0D8
           ui viewport: -
           statusbar: top
           scrollbar: off
