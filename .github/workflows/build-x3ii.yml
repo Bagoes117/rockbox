@@ -170,18 +170,6 @@ jobs:
                   "#endif\n"
                   "    }",
               ),
-              (
-                  "    ioctl(fd, FBIOPAN_DISPLAY, &vinfo);\n",
-                  "#ifdef FB_DOUBLEBUF\n"
-                  "    ioctl(fd, FBIOPAN_DISPLAY, &vinfo);\n"
-                  "#endif\n",
-              ),
-              (
-                  "    /* map framebuffer */\n",
-                  "    vinfo.xoffset = 0;\n"
-                  "    vinfo.yoffset = 0;\n"
-                  "    /* map framebuffer */\n",
-              ),
           ])
 
           # 6. Fix poll() == -1 infinite loop risk (EINTR) in input event loop
@@ -841,7 +829,7 @@ jobs:
                   "    else\n"
                   "    {\n"
                   "#if defined(XDUOO_X3II) && (LCD_DEPTH >= 16) && defined(HAVE_ALBUMART)\n"
-                  "        if (get_current_activity() == ACTIVITY_WPS &&\n"
+                  "        if (s->vp && get_current_activity() == ACTIVITY_WPS &&\n"
                   "            (line->desc.style & _STYLE_DECO_MASK) == STYLE_NONE)\n"
                   "        {\n"
                   "            extern void x3ii_draw_aa_gradient_at(struct screen *display, int vp_y, int x, int y, int w, int h);\n"
