@@ -393,7 +393,7 @@ jobs:
                   "    return LCD_RGBPACK(r, g, b);\n"
                   "}\n"
                   "\n"
-                  "void x3ii_draw_aa_gradient_subrect(struct screen *display, int x, int y, int w, int h)\n"
+                  "void x3ii_draw_aa_gradient_at(struct screen *display, int vp_y, int x, int y, int w, int h)\n"
                   "{\n"
                   "    if (w <= 0 || h <= 0)\n"
                   "        return;\n"
@@ -401,10 +401,15 @@ jobs:
                   "    unsigned prev_fg = display->get_foreground();\n"
                   "    for (int ly = 0; ly < h; ly++)\n"
                   "    {\n"
-                  "        display->set_foreground(x3ii_aa_row_color(x3ii_curr_vp_y + y + ly, disp_h));\n"
+                  "        display->set_foreground(x3ii_aa_row_color(vp_y + y + ly, disp_h));\n"
                   "        display->hline(x, x + w - 1, y + ly);\n"
                   "    }\n"
                   "    display->set_foreground(prev_fg);\n"
+                  "}\n"
+                  "\n"
+                  "void x3ii_draw_aa_gradient_subrect(struct screen *display, int x, int y, int w, int h)\n"
+                  "{\n"
+                  "    x3ii_draw_aa_gradient_at(display, x3ii_curr_vp_y, x, y, w, h);\n"
                   "}\n"
                   "\n"
                   "void x3ii_draw_aa_gradient_rect(struct screen *display, int vp_y, int vp_w, int vp_h)\n"
@@ -576,6 +581,27 @@ jobs:
                   "    }",
               ),
               (
+                  "        /* strings can be as large as MAX_LINE which exceeds put_lines()\n"
+                  "         * limit for inline strings. Use $t to avoid truncation */\n"
+                  "        linedes->scroll = true;\n"
+                  "        display->put_line(0, line * string_height, linedes, \"$t\", format_align->left);\n",
+                  "        /* strings can be as large as MAX_LINE which exceeds put_lines()\n"
+                  "         * limit for inline strings. Use $t to avoid truncation */\n"
+                  "#if defined(XDUOO_X3II) && (LCD_DEPTH >= 16) && defined(HAVE_ALBUMART)\n"
+                  "        if (get_current_activity() == ACTIVITY_WPS)\n"
+                  "        {\n"
+                  "            extern void x3ii_draw_aa_gradient_subrect(struct screen *display, int x, int y, int w, int h);\n"
+                  "            x3ii_draw_aa_gradient_subrect(display, 0, line * string_height,\n"
+                  "                                          viewport_width, string_height);\n"
+                  "            linedes->style = STYLE_NONE;\n"
+                  "            display->set_drawmode(DRMODE_FG);\n"
+                  "        }\n"
+                  "#endif\n"
+                  "        linedes->scroll = true;\n"
+                  "        display->put_line(0, line * string_height, linedes, \"$t\", format_align->left);\n"
+                  "        display->set_drawmode(DRMODE_SOLID);\n",
+              ),
+              (
                   "        /* clear the line first */\n"
                   "        display->set_drawmode(DRMODE_SOLID|DRMODE_INVERSEVID);\n"
                   "        display->fillrect(0, line*string_height, viewport_width, string_height);\n"
@@ -690,6 +716,29 @@ jobs:
           # 12. Sync dominant color BEFORE drawing, track active viewport Y, repaint full screen & per-viewport gradient slices
           patch_file("apps/gui/skin_engine/skin_render.c", [
               (
+                  "                            gwps->display->set_viewport_ex(&skin_viewport->vp, VP_FLAG_VP_SET_CLEAN);\n"
+                  "                            gwps->display->clear_viewport();\n"
+                  "                            gwps->display->set_viewport_ex(&info->skin_vp->vp, VP_FLAG_VP_SET_CLEAN);\n"
+                  "\n"
+                  "                            if (skin_viewport->output_to_backdrop_buffer)",
+                  "                            gwps->display->set_viewport_ex(&skin_viewport->vp, VP_FLAG_VP_SET_CLEAN);\n"
+                  "#if defined(XDUOO_X3II) && (LCD_DEPTH >= 16) && defined(HAVE_ALBUMART)\n"
+                  "                            if (get_current_activity() == ACTIVITY_WPS)\n"
+                  "                            {\n"
+                  "                                extern void x3ii_draw_aa_gradient_rect(struct screen *display, int vp_y, int vp_w, int vp_h);\n"
+                  "                                x3ii_draw_aa_gradient_rect(gwps->display, skin_viewport->vp.y,\n"
+                  "                                                           skin_viewport->vp.width, skin_viewport->vp.height);\n"
+                  "                            }\n"
+                  "                            else\n"
+                  "                                gwps->display->clear_viewport();\n"
+                  "#else\n"
+                  "                            gwps->display->clear_viewport();\n"
+                  "#endif\n"
+                  "                            gwps->display->set_viewport_ex(&info->skin_vp->vp, VP_FLAG_VP_SET_CLEAN);\n"
+                  "\n"
+                  "                            if (skin_viewport->output_to_backdrop_buffer)",
+              ),
+              (
                   "    /* Framebuffer is likely dirty */\n"
                   "    if ((refresh_mode&SKIN_REFRESH_ALL) == SKIN_REFRESH_ALL)\n"
                   "    {\n"
@@ -762,6 +811,42 @@ jobs:
                   "        }",
               ),
           ])
+          # 17. Thread-safe WPS scrolling text gradient clear in apps/gui/line.c (fixes scrolling title dark bar)
+          patch_file("apps/gui/line.c", [
+              (
+                  "#include \"viewport.h\"\n",
+                  "#include \"viewport.h\"\n"
+                  "#if defined(XDUOO_X3II) && (LCD_DEPTH >= 16) && defined(HAVE_ALBUMART)\n"
+                  "#include \"misc.h\"\n"
+                  "#endif\n",
+              ),
+              (
+                  "    else\n"
+                  "    {\n"
+                  "        style_line(display, s->x, s->y - (line->desc.height/2 - display->getcharheight()/2), &line->desc);\n"
+                  "        put_text(display, s->x, s->y, &line->desc, s->line, true, s->offset);\n"
+                  "    }",
+                  "    else\n"
+                  "    {\n"
+                  "#if defined(XDUOO_X3II) && (LCD_DEPTH >= 16) && defined(HAVE_ALBUMART)\n"
+                  "        if (get_current_activity() == ACTIVITY_WPS &&\n"
+                  "            (line->desc.style & _STYLE_DECO_MASK) == STYLE_NONE)\n"
+                  "        {\n"
+                  "            extern void x3ii_draw_aa_gradient_at(struct screen *display, int vp_y, int x, int y, int w, int h);\n"
+                  "            int sy = s->y - (line->desc.height/2 - display->getcharheight()/2);\n"
+                  "            x3ii_draw_aa_gradient_at(display, s->vp->y, s->x, sy, s->width, line->desc.height);\n"
+                  "            put_text(display, s->x, s->y, &line->desc, s->line, true, s->offset);\n"
+                  "        }\n"
+                  "        else\n"
+                  "#endif\n"
+                  "        {\n"
+                  "            style_line(display, s->x, s->y - (line->desc.height/2 - display->getcharheight()/2), &line->desc);\n"
+                  "            put_text(display, s->x, s->y, &line->desc, s->line, true, s->offset);\n"
+                  "        }\n"
+                  "    }",
+              ),
+          ])
+
           # 13. Deep DSD/DFF/SACD-ISO codec audit & 32-bit MIPS optimization (lib/rbcodec/codecs/dsd.c)
           patch_file("lib/rbcodec/codecs/dsd.c", [
               (
