@@ -216,7 +216,7 @@ jobs:
               ),
           ])
 
-          # 8. Battery glitch rejection + 8-sample moving average (power-linux.c)
+          # 8. Accurate battery reader: HZ/2 cache, glitch reject, charge-flip flush & 8-sample trimmed mean (power-linux.c)
           patch_file("firmware/target/hosted/power-linux.c", [
               (
                   "#if (CONFIG_BATTERY_MEASURE & VOLTAGE_MEASURE)\n"
@@ -231,21 +231,33 @@ jobs:
                   "#if (CONFIG_BATTERY_MEASURE & VOLTAGE_MEASURE)\n"
                   "int _battery_voltage(void)\n"
                   "{\n"
-                  "    int raw = 0;\n"
-                  "    int mv;\n"
-                  "    if (!sysfs_get_int(BATTERY_VOLTAGE_PATH, &raw))\n"
-                  "        raw = 0;\n"
-                  "\n"
-                  "    mv = (raw * BATTERY_VOLTAGE_SCALE_MUL) / BATTERY_VOLTAGE_SCALE_DIV;\n"
-                  "\n"
                   "#if defined(XDUOO_X3II)\n"
-                  "    /* Reject glitch reads and smooth transient sag with an 8-sample moving average */\n"
+                  "    static long v_last_tick = 0;\n"
                   "    static int samples[8];\n"
                   "    static int count = 0;\n"
                   "    static int idx = 0;\n"
                   "    static int last_good = 0;\n"
+                  "    static bool last_chg = false;\n"
                   "\n"
-                  "    if (mv < 2500 || mv > 4500)\n"
+                  "    bool chg = charging_state();\n"
+                  "    if (chg != last_chg)\n"
+                  "    {\n"
+                  "        last_chg = chg;\n"
+                  "        count = 0;\n"
+                  "        idx = 0;\n"
+                  "        v_last_tick = 0;\n"
+                  "    }\n"
+                  "\n"
+                  "    if (last_good > 0 && (current_tick - v_last_tick) < HZ/2)\n"
+                  "        return last_good;\n"
+                  "    v_last_tick = current_tick;\n"
+                  "\n"
+                  "    int raw = 0;\n"
+                  "    if (!sysfs_get_int(BATTERY_VOLTAGE_PATH, &raw))\n"
+                  "        return last_good;\n"
+                  "\n"
+                  "    int mv = (raw * BATTERY_VOLTAGE_SCALE_MUL) / BATTERY_VOLTAGE_SCALE_DIV;\n"
+                  "    if (mv < 2800 || mv > 4450)\n"
                   "        return last_good ? last_good : mv;\n"
                   "\n"
                   "    samples[idx] = mv;\n"
@@ -254,15 +266,35 @@ jobs:
                   "        count++;\n"
                   "\n"
                   "    long sum = 0;\n"
+                  "    int mn = samples[0], mx = samples[0];\n"
                   "    for (int i = 0; i < count; i++)\n"
-                  "        sum += samples[i];\n"
-                  "    last_good = (int)(sum / count);\n"
+                  "    {\n"
+                  "        int s = samples[i];\n"
+                  "        sum += s;\n"
+                  "        if (s < mn) mn = s;\n"
+                  "        if (s > mx) mx = s;\n"
+                  "    }\n"
+                  "    /* Trimmed mean drops single min/max spike once >= 4 samples are collected */\n"
+                  "    if (count >= 4)\n"
+                  "        last_good = (int)((sum - mn - mx) / (count - 2));\n"
+                  "    else\n"
+                  "        last_good = (int)(sum / count);\n"
                   "    return last_good;\n"
                   "#else\n"
-                  "    return mv;\n"
+                  "    int voltage = 0;\n"
+                  "    sysfs_get_int(BATTERY_VOLTAGE_PATH, &voltage);\n"
+                  "\n"
+                  "    return (voltage * BATTERY_VOLTAGE_SCALE_MUL) / BATTERY_VOLTAGE_SCALE_DIV;\n"
                   "#endif\n"
                   "}\n"
                   "#endif",
+              ),
+              (
+                  "    int present = 0;\n"
+                  "    sysfs_get_int(POWER_STATUS_PATH, &present);",
+                  "    int present = 0;\n"
+                  "    if (!sysfs_get_int(POWER_STATUS_PATH, &present))\n"
+                  "        present = 0;",
               ),
           ])
 
