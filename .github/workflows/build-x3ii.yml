@@ -10,10 +10,12 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
 
     env:
-      TC_PREFIX: ${{ github.workspace }}/../rockbox-tc
+      TC_PREFIX: ${{ github.workspace }}/.rockbox-tc
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 500M
 
     steps:
       - name: Checkout Rockbox
@@ -21,22 +23,37 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Install host dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            build-essential curl zip unzip perl patch gawk \
-            bison flex automake libtool libtool-bin texinfo \
-            pkg-config gettext \
-            libgmp-dev libmpfr-dev libmpc-dev zlib1g-dev \
-            libncurses-dev python3 python3-pil
-
       - name: Cache mips-linux toolchain (target y, no BT)
         id: cache-tc
         uses: actions/cache@v4
         with:
           path: ${{ env.TC_PREFIX }}
-          key: rockbox-tc-mipsel-linux-y-nobt-v1
+          key: rockbox-tc-mipsel-linux-y-nobt-v2
+          save-always: true
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: rockbox-ccache-x3ii-${{ github.run_id }}
+          restore-keys: |
+            rockbox-ccache-x3ii-
+
+      - name: Cache Rockbox fonts (20261221)
+        id: cache-fonts
+        uses: actions/cache@v4
+        with:
+          path: /tmp/rbfonts
+          key: rockbox-fonts-20261221
+
+      - name: Install host dependencies (fast when toolchain cached)
+        run: |
+          sudo apt-get update -qq
+          if [ "${{ steps.cache-tc.outputs.cache-hit }}" = "true" ]; then
+            sudo apt-get install -y -qq --no-install-recommends               curl zip unzip perl patch python3 python3-pil ccache
+          else
+            sudo apt-get install -y -qq --no-install-recommends               build-essential curl zip unzip perl patch gawk               bison flex automake libtool libtool-bin texinfo               pkg-config gettext               libgmp-dev libmpfr-dev libmpc-dev zlib1g-dev               libncurses-dev python3 python3-pil ccache
+          fi
 
       - name: Build mips-linux toolchain (without unused BT libs)
         if: steps.cache-tc.outputs.cache-hit != 'true'
@@ -54,10 +71,7 @@ jobs:
           PYEOF
           bash -n ./tools/rockboxdev-nobt.sh
           chmod +x ./tools/rockboxdev-nobt.sh
-          ./tools/rockboxdev-nobt.sh \
-            --target=y \
-            --prefix="${TC_PREFIX}" \
-            --makeflags="-j$(nproc)"
+          ./tools/rockboxdev-nobt.sh             --target=y             --prefix="${TC_PREFIX}"             --makeflags="-j$(nproc)"
           rm -f ./tools/rockboxdev-nobt.sh
 
       - name: Apply full X3II audit, gradient AA & optimization patchset
@@ -619,22 +633,31 @@ jobs:
           git diff --stat
           git diff
 
-      - name: Configure and build Rockbox (xduoox3ii)
+      - name: Configure and build Rockbox (xduoox3ii, ccache)
         run: |
-          export PATH="${TC_PREFIX}/bin:${PATH}"
-          which mipsel-rockbox-linux-gnu-gcc
+          mkdir -p "${CCACHE_DIR}" /tmp/ccwrap
+          cat << EOF > /tmp/ccwrap/mipsel-rockbox-linux-gnu-gcc
+          #!/bin/sh
+          exec ccache "${TC_PREFIX}/bin/mipsel-rockbox-linux-gnu-gcc" "\$@"
+          EOF
+          chmod +x /tmp/ccwrap/mipsel-rockbox-linux-gnu-gcc
+          export PATH="/tmp/ccwrap:${TC_PREFIX}/bin:${PATH}"
+          export CCACHE_BASEDIR="${{ github.workspace }}"
+          ccache -z
           mkdir -p build-xduoox3ii
           cd build-xduoox3ii
           ../tools/configure --target=xduoox3ii --type=n
           make -j$(nproc)
           make zip
+          ccache -s
 
       - name: Bundle Rockbox fonts (20261221) & uapp_x3ii_dynamic theme
         run: |
-          mkdir -p /tmp/rbfonts
-          curl -fSL -o /tmp/rockbox-fonts.zip \
-            "https://download.rockbox.org/daily/fonts/rockbox-fonts-20261221.zip"
-          unzip -q /tmp/rockbox-fonts.zip -d /tmp/rbfonts
+          if [ ! -d /tmp/rbfonts/.rockbox/fonts ]; then
+            mkdir -p /tmp/rbfonts
+            curl -fSL -o /tmp/rockbox-fonts.zip               "https://download.rockbox.org/daily/fonts/rockbox-fonts-20261221.zip"
+            unzip -q /tmp/rockbox-fonts.zip -d /tmp/rbfonts
+          fi
           cd /tmp/rbfonts
           zip -qr "${{ github.workspace }}/build-xduoox3ii/rockbox.zip" .rockbox/fonts
 
