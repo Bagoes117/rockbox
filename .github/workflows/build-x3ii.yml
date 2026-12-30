@@ -1714,6 +1714,84 @@ jobs:
                   "    }",
               ),
           ])
+
+          # 22. exFAT & large microSD HOSTFS optimizations (firmware/target/hosted/filesystem-unix.c)
+          patch_file("firmware/target/hosted/filesystem-unix.c", [
+              (
+                  "#include <utime.h>\n",
+                  "#include <utime.h>\n"
+                  "#include <stdint.h>\n"
+                  "#include <unistd.h>\n",
+              ),
+              (
+                  "bool os_file_exists(const char *ospath)\n"
+                  "{\n"
+                  "    int sim_fd = os_open(ospath, O_RDONLY | O_CLOEXEC, 0);\n"
+                  "    if (sim_fd < 0)\n"
+                  "        return false;\n"
+                  "\n"
+                  "    int errnum = errno;\n"
+                  "    os_close(sim_fd);\n"
+                  "    errno = errnum;\n"
+                  "\n"
+                  "    return true;\n"
+                  "}",
+                  "bool os_file_exists(const char *ospath)\n"
+                  "{\n"
+                  "#if defined(XDUOO_X3II)\n"
+                  "    return (access(ospath, F_OK) == 0);\n"
+                  "#else\n"
+                  "    int sim_fd = os_open(ospath, O_RDONLY | O_CLOEXEC, 0);\n"
+                  "    if (sim_fd < 0)\n"
+                  "        return false;\n"
+                  "\n"
+                  "    int errnum = errno;\n"
+                  "    os_close(sim_fd);\n"
+                  "    errno = errnum;\n"
+                  "\n"
+                  "    return true;\n"
+                  "#endif\n"
+                  "}",
+              ),
+              (
+                  "        if (sizep)\n"
+                  "            size = (fs.f_blocks / 2) * (fs.f_frsize / 512);\n"
+                  "\n"
+                  "        if (freep)\n"
+                  "            free = (fs.f_bfree / 2) * (fs.f_frsize / 512);",
+                  "        unsigned long bsz = fs.f_frsize ? (unsigned long)fs.f_frsize : (unsigned long)fs.f_bsize;\n"
+                  "        if (bsz >= 512)\n"
+                  "        {\n"
+                  "            uint64_t spb = bsz / 512;\n"
+                  "            if (sizep)\n"
+                  "                size = (sector_t)((uint64_t)fs.f_blocks * spb);\n"
+                  "            if (freep)\n"
+                  "                free = (sector_t)((uint64_t)fs.f_bfree * spb);\n"
+                  "        }",
+              ),
+          ])
+
+          # 23. exFAT sequential read-ahead hint via posix_fadvise() (firmware/target/hosted/filesystem-app.c)
+          patch_file("firmware/target/hosted/filesystem-app.c", [
+              (
+                  "#include <limits.h>\n",
+                  "#include <limits.h>\n"
+                  "#if defined(XDUOO_X3II)\n"
+                  "#include <fcntl.h>\n"
+                  "#endif\n",
+              ),
+              (
+                  "    oflag |= O_CLOEXEC;\n"
+                  "    return os_open(fpath, oflag __OPEN_MODE_ARG);",
+                  "    oflag |= O_CLOEXEC;\n"
+                  "    int fd = os_open(fpath, oflag __OPEN_MODE_ARG);\n"
+                  "#if defined(XDUOO_X3II) && defined(POSIX_FADV_SEQUENTIAL)\n"
+                  "    if (fd >= 0 && (oflag & O_ACCMODE) == O_RDONLY)\n"
+                  "        (void)posix_fadvise(fd, 0, 0, POSIX_FADV_SEQUENTIAL);\n"
+                  "#endif\n"
+                  "    return fd;",
+              ),
+          ])
           PYEOF
           echo "=== DIFF VERIFICATION ==="
           git diff --stat
