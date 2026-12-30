@@ -2050,6 +2050,50 @@ jobs:
                   "                }\n"
               ),
           ])
+          # 31. Database/tagcache audit: exFAT junk skip, curpath bounds guard & 128-entry prefetch
+          patch_file("apps/tagcache.c", [
+              (
+                  '/* How much to pre-load entries while committing to prevent seeking. */\n'
+                  '#define IDX_BUF_DEPTH 64\n'
+                  ,
+                  '/* How much to pre-load entries while committing to prevent seeking. */\n'
+                  '#if defined(XDUOO_X3II)\n'
+                  '#define IDX_BUF_DEPTH 128\n'
+                  '#else\n'
+                  '#define IDX_BUF_DEPTH 64\n'
+                  '#endif\n'
+              ),
+              (
+                  '    if (strcmp(dirname, "Recycled") == 0) // Found Windows "Recycled"\n'
+                  '        return true;\n'
+                  '    if (strcmp(dirname, "$RECYCLE.BIN") == 0) // Found Windows "$RECYCLE.BIN"\n'
+                  '        return true;\n'
+                  ,
+                  '    if (strcasecmp(dirname, "Recycled") == 0) // Found Windows "Recycled"\n'
+                  '        return true;\n'
+                  '    if (strcasecmp(dirname, "$RECYCLE.BIN") == 0) // Found Windows "$RECYCLE.BIN"\n'
+                  '        return true;\n'
+                  '#if defined(XDUOO_X3II)\n'
+                  '    if (strcasecmp(dirname, "System Volume Information") == 0)\n'
+                  '        return true;\n'
+                  '    if (strcasecmp(dirname, "LOST.DIR") == 0)\n'
+                  '        return true;\n'
+                  '    if (strcasecmp(dirname, "FOUND.000") == 0)\n'
+                  '        return true;\n'
+                  '#endif\n'
+              ),
+              (
+                  '        size_t len = strlen(curpath);\n'
+                  '        path_append(&curpath[len-1], PA_SEP_HARD, entry->d_name,\n'
+                  '                    sizeof (curpath) - len);\n'
+                  ,
+                  '        size_t len = strlen(curpath);\n'
+                  '        if (len == 0 || len + strlen(entry->d_name) + 2 >= sizeof(curpath))\n'
+                  '            continue;\n'
+                  '        path_append(&curpath[len-1], PA_SEP_HARD, entry->d_name,\n'
+                  '                    sizeof (curpath) - len);\n'
+              ),
+          ])
           PYEOF
           echo "=== DIFF VERIFICATION ==="
           git diff --stat
