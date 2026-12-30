@@ -67,102 +67,6 @@ jobs:
           with open("./tools/rockboxdev-nobt.sh", "w") as f:
               f.write(patched)
           print(f"Replaced {end - start} bytes cleanly.")
-          # 24-29. Inline lossless bit depth (%fc | %u-bit | %fk kHz | %fb kbps) for X3II
-          patch_file("lib/rbcodec/metadata/metadata.h", [
-              (
-                  "    unsigned long frequency;\n"
-                  ,
-                  "    unsigned long frequency;\n"
-                  "#if defined(XDUOO_X3II)\n"
-                  "    unsigned char bits_per_sample;\n"
-                  "#endif\n"
-              ),
-          ])
-          patch_file("lib/rbcodec/metadata/flac.c", [
-              (
-                  "            id3->frequency = (buf[10] << 12) | (buf[11] << 4)\n"
-                  "                | ((buf[12] & 0xf0) >> 4);\n"
-                  ,
-                  "            id3->frequency = (buf[10] << 12) | (buf[11] << 4)\n"
-                  "                | ((buf[12] & 0xf0) >> 4);\n"
-                  "#if defined(XDUOO_X3II)\n"
-                  "            id3->bits_per_sample = (unsigned char)((((buf[12] & 0x01) << 4) | ((buf[13] & 0xf0) >> 4)) + 1);\n"
-                  "#endif\n"
-              ),
-          ])
-          patch_file("lib/rbcodec/metadata/wave.c", [
-              (
-                  "    /* wBitsPerSample */\n"
-                  "    fmt->bitspersample = buf[14] | (buf[15] << 8);\n"
-                  ,
-                  "    /* wBitsPerSample */\n"
-                  "    fmt->bitspersample = buf[14] | (buf[15] << 8);\n"
-                  "#if defined(XDUOO_X3II)\n"
-                  "    if (fmt->bitspersample > 0 && fmt->bitspersample <= 64)\n"
-                  "        id3->bits_per_sample = (unsigned char)fmt->bitspersample;\n"
-                  "#endif\n"
-              ),
-          ])
-          patch_file("lib/rbcodec/metadata/aiff.c", [
-              (
-                  "            /* save format infos */\n"
-                  "            id3->bitrate = ((buf[6]<<8)|buf[7]) * numChannels * id3->frequency;\n"
-                  ,
-                  "            /* save format infos */\n"
-                  "#if defined(XDUOO_X3II)\n"
-                  "            {\n"
-                  "                int bps = (buf[6] << 8) | buf[7];\n"
-                  "                if (bps > 0 && bps <= 64)\n"
-                  "                    id3->bits_per_sample = (unsigned char)bps;\n"
-                  "            }\n"
-                  "#endif\n"
-                  "            id3->bitrate = ((buf[6]<<8)|buf[7]) * numChannels * id3->frequency;\n"
-              ),
-          ])
-          patch_file("lib/rbcodec/metadata/wavpack.c", [
-              (
-                  "        if (totalsamples == (uint32_t) -1 && blockindex == 0)\n"
-                  "            totalsamples = trial_totalsamples;\n"
-                  ,
-                  "        if (totalsamples == (uint32_t) -1 && blockindex == 0)\n"
-                  "            totalsamples = trial_totalsamples;\n"
-                  "#if defined(XDUOO_X3II)\n"
-                  "        if (id3->bits_per_sample == 0)\n"
-                  "            id3->bits_per_sample = (unsigned char)(((flags & 3) + 1) * 8);\n"
-                  "#endif\n"
-              ),
-          ])
-          patch_file("apps/gui/skin_engine/skin_tokens.c", [
-              (
-                  "            case SKIN_TOKEN_FILE_CODEC:\n"
-                  "                if (intval)\n"
-                  "                {\n"
-                  "                    if(id3->codectype == AFMT_UNKNOWN)\n"
-                  "                        *intval = AFMT_NUM_CODECS;\n"
-                  "                    else\n"
-                  "                        *intval = id3->codectype;\n"
-                  "                }\n"
-                  "                return get_codectype(id3);\n"
-                  ,
-                  "            case SKIN_TOKEN_FILE_CODEC:\n"
-                  "                if (intval)\n"
-                  "                {\n"
-                  "                    if(id3->codectype == AFMT_UNKNOWN)\n"
-                  "                        *intval = AFMT_NUM_CODECS;\n"
-                  "                    else\n"
-                  "                        *intval = id3->codectype;\n"
-                  "                }\n"
-                  "#if defined(XDUOO_X3II)\n"
-                  "                if (id3->bits_per_sample > 0)\n"
-                  "                {\n"
-                  '                    snprintf(buf, buf_size, "%s | %u-bit",\n'
-                  "                             get_codectype(id3), (unsigned)id3->bits_per_sample);\n"
-                  "                    return buf;\n"
-                  "                }\n"
-                  "#endif\n"
-                  "                return get_codectype(id3);\n"
-              ),
-          ])
           PYEOF
           bash -n ./tools/rockboxdev-nobt.sh
           chmod +x ./tools/rockboxdev-nobt.sh
@@ -477,7 +381,7 @@ jobs:
               ),
           ])
 
-          # 11. 16x16 album-art dominant color -> vertical gradient (58% top / 36% bottom) + 8px rounded corners
+          # 11. 16x16 album-art dominant color -> LUT smoothstep+dither gradient (52%/26%), 200ms crossfade & R=12 AA corners
           #     Eliminates dark #242834 bars behind text lines & progress bar by repainting exact screen-space gradient rows.
           patch_file("apps/gui/skin_engine/skin_display.c", [
               (
@@ -2045,6 +1949,107 @@ jobs:
                   "    return fd;",
               ),
           ])
+          # 24-30. Consistent lossless bit depth (%fc | %u-bit | %fk kHz | %fb kbps) for FLAC/WAV/AIFF/WV/DSD
+          patch_file("lib/rbcodec/metadata/metadata.h", [
+              (
+                  "    unsigned long frequency;\n"
+                  ,
+                  "    unsigned long frequency;\n"
+                  "    unsigned char bits_per_sample;\n"
+              ),
+          ])
+          patch_file("lib/rbcodec/metadata/flac.c", [
+              (
+                  "            id3->frequency = (buf[10] << 12) | (buf[11] << 4)\n"
+                  "                | ((buf[12] & 0xf0) >> 4);\n"
+                  ,
+                  "            id3->frequency = (buf[10] << 12) | (buf[11] << 4)\n"
+                  "                | ((buf[12] & 0xf0) >> 4);\n"
+                  "            {\n"
+                  "                unsigned bps = (unsigned)((((buf[12] & 0x01) << 4) | ((buf[13] & 0xf0) >> 4)) + 1);\n"
+                  "                if (bps >= 1 && bps <= 64)\n"
+                  "                    id3->bits_per_sample = (unsigned char)bps;\n"
+                  "            }\n"
+              ),
+          ])
+          patch_file("lib/rbcodec/metadata/wave.c", [
+              (
+                  "    /* wBitsPerSample */\n"
+                  "    fmt->bitspersample = buf[14] | (buf[15] << 8);\n"
+                  ,
+                  "    /* wBitsPerSample */\n"
+                  "    fmt->bitspersample = buf[14] | (buf[15] << 8);\n"
+                  "    if (fmt->bitspersample >= 1 && fmt->bitspersample <= 64)\n"
+                  "        id3->bits_per_sample = (unsigned char)fmt->bitspersample;\n"
+              ),
+          ])
+          patch_file("lib/rbcodec/metadata/aiff.c", [
+              (
+                  "            /* save format infos */\n"
+                  "            id3->bitrate = ((buf[6]<<8)|buf[7]) * numChannels * id3->frequency;\n"
+                  ,
+                  "            /* save format infos */\n"
+                  "            {\n"
+                  "                int bps = (buf[6] << 8) | buf[7];\n"
+                  "                if (bps >= 1 && bps <= 64)\n"
+                  "                    id3->bits_per_sample = (unsigned char)bps;\n"
+                  "            }\n"
+                  "            id3->bitrate = ((buf[6]<<8)|buf[7]) * numChannels * id3->frequency;\n"
+              ),
+          ])
+          patch_file("lib/rbcodec/metadata/wavpack.c", [
+              (
+                  "        if (totalsamples == (uint32_t) -1 && blockindex == 0)\n"
+                  "            totalsamples = trial_totalsamples;\n"
+                  ,
+                  "        if (totalsamples == (uint32_t) -1 && blockindex == 0)\n"
+                  "            totalsamples = trial_totalsamples;\n"
+                  "        if (id3->bits_per_sample == 0)\n"
+                  "            id3->bits_per_sample = (unsigned char)(((flags & 3) + 1) * 8);\n"
+              ),
+          ])
+          patch_file("lib/rbcodec/metadata/dsd.c", [
+              (
+                  "    id3->frequency = rate / 64;\n"
+                  ,
+                  "    id3->frequency = rate / 64;\n"
+                  "    id3->bits_per_sample = 1;\n"
+              ),
+          ])
+          patch_file("apps/gui/skin_engine/skin_tokens.c", [
+              (
+                  "            case SKIN_TOKEN_FILE_CODEC:\n"
+                  "                if (intval)\n"
+                  "                {\n"
+                  "                    if(id3->codectype == AFMT_UNKNOWN)\n"
+                  "                        *intval = AFMT_NUM_CODECS;\n"
+                  "                    else\n"
+                  "                        *intval = id3->codectype;\n"
+                  "                }\n"
+                  "                return get_codectype(id3);\n"
+                  ,
+                  "            case SKIN_TOKEN_FILE_CODEC:\n"
+                  "                if (intval)\n"
+                  "                {\n"
+                  "                    if(id3->codectype == AFMT_UNKNOWN)\n"
+                  "                        *intval = AFMT_NUM_CODECS;\n"
+                  "                    else\n"
+                  "                        *intval = id3->codectype;\n"
+                  "                }\n"
+                  "                {\n"
+                  "                    const char *codec = get_codectype(id3);\n"
+                  "                    unsigned bps = (unsigned)id3->bits_per_sample;\n"
+                  "                    if (bps == 0 && id3->codectype == AFMT_DSD)\n"
+                  "                        bps = 1;\n"
+                  "                    if (codec && bps > 0)\n"
+                  "                    {\n"
+                  '                        snprintf(buf, buf_size, "%s | %u-bit", codec, bps);\n'
+                  "                        return buf;\n"
+                  "                    }\n"
+                  "                    return codec;\n"
+                  "                }\n"
+              ),
+          ])
           PYEOF
           echo "=== DIFF VERIFICATION ==="
           git diff --stat
@@ -2099,13 +2104,13 @@ jobs:
           def save(img, name):
               img.convert("RGB").save(os.path.join(SKIN, name), format="BMP")
 
-          no_aa = Image.new("RGB", (172, 172), (48, 50, 60))
+          no_aa = Image.new("RGB", (168, 168), (48, 50, 60))
           d = ImageDraw.Draw(no_aa)
-          d.ellipse((54, 90, 80, 112), fill=(86, 90, 106))
-          d.ellipse((92, 82, 118, 104), fill=(86, 90, 106))
-          d.rectangle((76, 44, 80, 102), fill=(86, 90, 106))
-          d.rectangle((114, 36, 118, 94), fill=(86, 90, 106))
-          d.polygon([(76, 44), (118, 36), (118, 48), (76, 56)], fill=(86, 90, 106))
+          d.ellipse((52, 88, 78, 110), fill=(86, 90, 106))
+          d.ellipse((90, 80, 116, 102), fill=(86, 90, 106))
+          d.rectangle((74, 42, 78, 100), fill=(86, 90, 106))
+          d.rectangle((112, 34, 116, 92), fill=(86, 90, 106))
+          d.polygon([(74, 42), (116, 34), (116, 46), (74, 54)], fill=(86, 90, 106))
           save(no_aa, "no_aa.bmp")
 
           pb_bg = Image.new("RGB", (216, 10), M)
