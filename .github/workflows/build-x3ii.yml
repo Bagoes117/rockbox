@@ -170,6 +170,18 @@ jobs:
                   "#endif\n"
                   "    }",
               ),
+              (
+                  "    ioctl(fd, FBIOPAN_DISPLAY, &vinfo);\n",
+                  "#ifdef FB_DOUBLEBUF\n"
+                  "    ioctl(fd, FBIOPAN_DISPLAY, &vinfo);\n"
+                  "#endif\n",
+              ),
+              (
+                  "    /* map framebuffer */\n",
+                  "    vinfo.xoffset = 0;\n"
+                  "    vinfo.yoffset = 0;\n"
+                  "    /* map framebuffer */\n",
+              ),
           ])
 
           # 6. Fix poll() == -1 infinite loop risk (EINTR) in input event loop
@@ -1480,6 +1492,238 @@ jobs:
                   "                    /* Decode audio packets (frame_size is per-channel samples!) */\n"
                   "                    ret = opus_decode(st, op.packet, op.bytes, output,\n"
                   "                                      MAX_FRAME_SIZE / header->channels, 0);",
+              ),
+          ])
+
+          # 18. Deep audit & divide-by-zero / underflow fixes for lib/rbcodec/codecs/wavpack.c
+          patch_file("lib/rbcodec/codecs/wavpack.c", [
+              (
+                  "    ci->configure(DSP_SET_STEREO_MODE, nchans == 2 ? STEREO_INTERLEAVED : STEREO_MONO);\n"
+                  "    sr_100 = ci->id3->frequency / 100;",
+                  "    if (nchans < 1 || nchans > 2)\n"
+                  "        return CODEC_ERROR;\n"
+                  "    ci->configure(DSP_SET_STEREO_MODE, nchans == 2 ? STEREO_INTERLEAVED : STEREO_MONO);\n"
+                  "    sr_100 = WavpackGetSampleRate (wpc) / 100;\n"
+                  "    if (sr_100 <= 0)\n"
+                  "        return CODEC_ERROR;",
+              ),
+              (
+                  "            if (param > curpos_ms) {\n"
+                  "                n = param - curpos_ms;\n"
+                  "                d = ci->id3->length - curpos_ms;\n"
+                  "                skip = (int)((int64_t)(ci->filesize - ci->curpos) * n / d);\n"
+                  "                ci->seek_buffer (ci->curpos + skip);\n"
+                  "            }\n"
+                  "            else if (curpos_ms != 0) {\n"
+                  "                n = curpos_ms - param;\n"
+                  "                d = curpos_ms;\n"
+                  "                skip = (int)((int64_t) ci->curpos * n / d);\n"
+                  "                ci->seek_buffer (ci->curpos - skip);\n"
+                  "            }",
+                  "            if (param > curpos_ms) {\n"
+                  "                n = param - curpos_ms;\n"
+                  "                d = ci->id3->length - curpos_ms;\n"
+                  "                if (d > 0 && ci->filesize > ci->curpos) {\n"
+                  "                    skip = (int)((int64_t)(ci->filesize - ci->curpos) * n / d);\n"
+                  "                    ci->seek_buffer (ci->curpos + skip);\n"
+                  "                }\n"
+                  "            }\n"
+                  "            else if (curpos_ms > 0) {\n"
+                  "                n = curpos_ms - param;\n"
+                  "                d = curpos_ms;\n"
+                  "                skip = (int)((int64_t) ci->curpos * n / d);\n"
+                  "                if (skip > (int64_t)ci->curpos)\n"
+                  "                    skip = (int)ci->curpos;\n"
+                  "                ci->seek_buffer (ci->curpos - skip);\n"
+                  "            }",
+              ),
+          ])
+
+          # 19. Deep audit: zero-freq guard, demux sound_sample_rate & EOF guard for lib/rbcodec/codecs/alac.c
+          patch_file("lib/rbcodec/codecs/alac.c", [
+              (
+                  "static void set_elapsed_samples(uint32_t samplesdone)\n"
+                  "{\n"
+                  "    uint32_t elapsedtime = (uint64_t)samplesdone * 1000ULL / ci->id3->frequency;\n"
+                  "    ci->set_elapsed(elapsedtime);\n"
+                  "}",
+                  "static void set_elapsed_samples(uint32_t samplesdone, uint32_t samplerate)\n"
+                  "{\n"
+                  "    if (!samplerate)\n"
+                  "        return;\n"
+                  "    uint32_t elapsedtime = (uint64_t)samplesdone * 1000ULL / samplerate;\n"
+                  "    ci->set_elapsed(elapsedtime);\n"
+                  "}",
+              ),
+              (
+                  "    /* initialise the sound converter */\n"
+                  "    alac_set_info(&alac, demux_res.codecdata);\n"
+                  "\n"
+                  "    if (resume_time)\n"
+                  "        did_resume = m4a_seek(&demux_res, &input_stream,\n"
+                  "                              (uint64_t)resume_time * ci->id3->frequency / 1000ULL,\n"
+                  "                              &samplesdone, &i, &lookup_table_idx);\n",
+                  "    uint32_t sr = demux_res.sound_sample_rate ? demux_res.sound_sample_rate : ci->id3->frequency;\n"
+                  "    if (!sr)\n"
+                  "        return CODEC_ERROR;\n"
+                  "    ci->configure(DSP_SET_FREQUENCY, sr);\n"
+                  "\n"
+                  "    /* initialise the sound converter */\n"
+                  "    alac_set_info(&alac, demux_res.codecdata);\n"
+                  "\n"
+                  "    if (resume_time)\n"
+                  "        did_resume = m4a_seek(&demux_res, &input_stream,\n"
+                  "                              (uint64_t)resume_time * sr / 1000ULL,\n"
+                  "                              &samplesdone, &i, &lookup_table_idx);\n",
+              ),
+              (
+                  "    if (!did_resume) {\n"
+                  "        i = 0;\n"
+                  "        samplesdone = 0;\n"
+                  "    }\n"
+                  "\n"
+                  "    set_elapsed_samples(samplesdone);\n",
+                  "    if (!did_resume) {\n"
+                  "        i = 0;\n"
+                  "        samplesdone = 0;\n"
+                  "    }\n"
+                  "\n"
+                  "    set_elapsed_samples(samplesdone, sr);\n",
+              ),
+              (
+                  "        if (action == CODEC_ACTION_SEEK_TIME) {\n"
+                  "            if (m4a_seek(&demux_res, &input_stream,\n"
+                  "                         (uint64_t)param * ci->id3->frequency / 1000ULL,\n"
+                  "                         &samplesdone, &i, &lookup_table_idx))\n"
+                  "                set_elapsed_samples(samplesdone);\n",
+                  "        if (action == CODEC_ACTION_SEEK_TIME) {\n"
+                  "            if (m4a_seek(&demux_res, &input_stream,\n"
+                  "                         (uint64_t)param * sr / 1000ULL,\n"
+                  "                         &samplesdone, &i, &lookup_table_idx))\n"
+                  "                set_elapsed_samples(samplesdone, sr);\n",
+              ),
+              (
+                  "        /* Request the required number of bytes from the input buffer */\n"
+                  "        buffer=ci->request_buffer(&n, ALAC_BYTE_BUFFER_SIZE);\n"
+                  "\n"
+                  "        /* Decode one block - returned samples will be host-endian */\n",
+                  "        /* Request the required number of bytes from the input buffer */\n"
+                  "        buffer=ci->request_buffer(&n, ALAC_BYTE_BUFFER_SIZE);\n"
+                  "        if (!buffer || n == 0)\n"
+                  "            break;\n"
+                  "\n"
+                  "        /* Decode one block - returned samples will be host-endian */\n",
+              ),
+              (
+                  "        samplesdone+=samplesdecoded;\n"
+                  "        set_elapsed_samples(samplesdone);\n",
+                  "        samplesdone+=samplesdecoded;\n"
+                  "        set_elapsed_samples(samplesdone, sr);\n",
+              ),
+          ])
+
+          # 20. Deep audit: OOB seektable, div-by-zero & unsigned underflow fixes for lib/rbcodec/codecs/ape.c
+          patch_file("lib/rbcodec/codecs/ape.c", [
+              (
+                  "    *currentframe = 0;\n"
+                  "    *samplesdone = 0;\n"
+                  "    *samplestoskip = 0;\n"
+                  "\n"
+                  "    while ((*currentframe < ape_ctx->totalframes) &&",
+                  "    *currentframe = 0;\n"
+                  "    *samplesdone = 0;\n"
+                  "    *samplestoskip = 0;\n"
+                  "    if (ape_ctx->numseekpoints == 0)\n"
+                  "        return;\n"
+                  "\n"
+                  "    while ((*currentframe < ape_ctx->totalframes) &&",
+              ),
+              (
+                  "    newfilepos = ape_ctx->seektable[*currentframe];\n",
+                  "    if (*currentframe >= ape_ctx->numseekpoints)\n"
+                  "        *currentframe = ape_ctx->numseekpoints - 1;\n"
+                  "    newfilepos = ape_ctx->seektable[*currentframe];\n",
+              ),
+              (
+                  "    if (*currentframe < (ape_ctx->totalframes - 1)) {\n"
+                  "        framesize = ape_ctx->seektable[*currentframe+1] - ape_ctx->seektable[*currentframe];\n"
+                  "        offset = resume_offset - ape_ctx->seektable[*currentframe];\n"
+                  "\n"
+                  "        *samplestoskip = (offset * ape_ctx->blocksperframe) / framesize;\n"
+                  "    }",
+                  "    if (*currentframe < (ape_ctx->totalframes - 1) &&\n"
+                  "        *currentframe < (ape_ctx->numseekpoints - 1)) {\n"
+                  "        framesize = ape_ctx->seektable[*currentframe+1] - ape_ctx->seektable[*currentframe];\n"
+                  "        offset = resume_offset - ape_ctx->seektable[*currentframe];\n"
+                  "\n"
+                  "        if (framesize > 0 && offset > 0)\n"
+                  "            *samplestoskip = (offset * ape_ctx->blocksperframe) / framesize;\n"
+                  "    }",
+              ),
+              (
+                  "    /* Read the file headers to populate the ape_ctx struct */\n"
+                  "    if (ape_parseheaderbuf(inbuffer,&ape_ctx) < 0) {\n"
+                  "        LOGF(\"APE: Error reading header\\n\");\n"
+                  "        return CODEC_ERROR;\n"
+                  "    }",
+                  "    /* Read the file headers to populate the ape_ctx struct */\n"
+                  "    if (ape_parseheaderbuf(inbuffer,&ape_ctx) < 0 ||\n"
+                  "        ape_ctx.samplerate == 0 || ape_ctx.blocksperframe == 0 ||\n"
+                  "        ape_ctx.totalframes == 0) {\n"
+                  "        LOGF(\"APE: Error reading header\\n\");\n"
+                  "        return CODEC_ERROR;\n"
+                  "    }",
+              ),
+              (
+                  "    /* Now advance the file position to the first frame */\n"
+                  "    ci->advance_buffer(ape_ctx.firstframe - \n"
+                  "                       (ape_ctx.seektablefilepos +\n"
+                  "                        ape_ctx.numseekpoints * sizeof(uint32_t)));",
+                  "    /* Now advance the file position to the first frame */\n"
+                  "    {\n"
+                  "        uint32_t table_end = ape_ctx.seektablefilepos +\n"
+                  "                             ape_ctx.numseekpoints * sizeof(uint32_t);\n"
+                  "        if (ape_ctx.firstframe > table_end)\n"
+                  "            ci->advance_buffer(ape_ctx.firstframe - table_end);\n"
+                  "    }",
+              ),
+              (
+                  "                    if (ape_calc_seekpos(&ape_ctx,\n"
+                  "                        (param/10) * (ci->id3->frequency/100),",
+                  "                    if (ape_calc_seekpos(&ape_ctx,\n"
+                  "                        (param/10) * (ape_ctx.samplerate/100),",
+              ),
+          ])
+
+          # 21. Deep audit: stale sysfs status & ALSA volume clamp in firmware/target/hosted/xduoo/xduoolinux_codec.c
+          patch_file("firmware/target/hosted/xduoo/xduoolinux_codec.c", [
+              (
+                  "    sysfs_get_int(sysfs_lo_switch, &status);\n"
+                  "    if (status) ps = 1; // lineout\n"
+                  "\n"
+                  "    sysfs_get_int(sysfs_hs_switch, &status);\n"
+                  "    if (status) ps = 2; // headset\n",
+                  "    status = 0;\n"
+                  "    sysfs_get_int(sysfs_lo_switch, &status);\n"
+                  "    if (status) ps = 1; // lineout\n"
+                  "\n"
+                  "    status = 0;\n"
+                  "    sysfs_get_int(sysfs_hs_switch, &status);\n"
+                  "    if (status) ps = 2; // headset\n",
+              ),
+              (
+                  "    } else {\n"
+                  "        l = -vol_l/5;\n"
+                  "        r = -vol_r/5;\n"
+                  "    }",
+                  "    } else {\n"
+                  "        l = -vol_l/5;\n"
+                  "        r = -vol_r/5;\n"
+                  "        if (l < 0) l = 0;\n"
+                  "        else if (l > 255) l = 255;\n"
+                  "        if (r < 0) r = 0;\n"
+                  "        else if (r > 255) r = 255;\n"
+                  "    }",
               ),
           ])
           PYEOF
