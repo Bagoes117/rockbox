@@ -29,7 +29,6 @@ jobs:
         with:
           path: ${{ env.TC_PREFIX }}
           key: rockbox-tc-mipsel-linux-y-nobt-v2
-          save-always: true
 
       - name: Cache ccache
         uses: actions/cache@v4
@@ -351,7 +350,7 @@ jobs:
           ])
 
           # 11. 16x16 album-art dominant color -> vertical gradient (58% top / 36% bottom) + 8px rounded corners
-          #     Syncs BEFORE skin_render() paints viewports so color changes immediately on the same frame.
+          #     Eliminates dark #242834 bars behind text lines & progress bar by repainting exact screen-space gradient rows.
           patch_file("apps/gui/skin_engine/skin_display.c", [
               (
                   "#ifdef HAVE_ALBUMART\n"
@@ -362,8 +361,14 @@ jobs:
                   "#if defined(XDUOO_X3II) && (LCD_DEPTH >= 16)\n"
                   "static int aa_bg_last_hid = -2;\n"
                   "static const void *aa_bg_last_bmp = NULL;\n"
+                  "static int x3ii_curr_vp_y = 0;\n"
                   "static unsigned char aa_top_rgb[3] = { 48, 52, 62 };\n"
                   "static unsigned char aa_bot_rgb[3] = { 24, 26, 34 };\n"
+                  "\n"
+                  "void x3ii_set_curr_vp_y(int vp_y)\n"
+                  "{\n"
+                  "    x3ii_curr_vp_y = vp_y;\n"
+                  "}\n"
                   "\n"
                   "static int x3ii_clamp(int v, int lo, int hi)\n"
                   "{\n"
@@ -388,16 +393,24 @@ jobs:
                   "    return LCD_RGBPACK(r, g, b);\n"
                   "}\n"
                   "\n"
-                  "void x3ii_draw_aa_gradient_rect(struct screen *display, int vp_y, int vp_w, int vp_h)\n"
+                  "static void x3ii_draw_aa_gradient_subrect(struct screen *display, int x, int y, int w, int h)\n"
                   "{\n"
-                  "    int disp_h = display->getheight();\n"
+                  "    if (w <= 0 || h <= 0)\n"
+                  "        return;\n"
+                  "    int disp_h = LCD_HEIGHT;\n"
                   "    unsigned prev_fg = display->get_foreground();\n"
-                  "    for (int ly = 0; ly < vp_h; ly++)\n"
+                  "    for (int ly = 0; ly < h; ly++)\n"
                   "    {\n"
-                  "        display->set_foreground(x3ii_aa_row_color(vp_y + ly, disp_h));\n"
-                  "        display->hline(0, vp_w - 1, ly);\n"
+                  "        display->set_foreground(x3ii_aa_row_color(x3ii_curr_vp_y + y + ly, disp_h));\n"
+                  "        display->hline(x, x + w - 1, y + ly);\n"
                   "    }\n"
                   "    display->set_foreground(prev_fg);\n"
+                  "}\n"
+                  "\n"
+                  "void x3ii_draw_aa_gradient_rect(struct screen *display, int vp_y, int vp_w, int vp_h)\n"
+                  "{\n"
+                  "    x3ii_curr_vp_y = vp_y;\n"
+                  "    x3ii_draw_aa_gradient_subrect(display, 0, 0, vp_w, vp_h);\n"
                   "}\n"
                   "\n"
                   "void x3ii_draw_aa_gradient_bg(struct screen *display)\n"
@@ -486,8 +499,7 @@ jobs:
                   "            aa_bot_rgb[0] = 24;\n"
                   "            aa_bot_rgb[1] = 26;\n"
                   "            aa_bot_rgb[2] = 34;\n"
-                  "            gwps->display->set_background(x3ii_aa_row_color(gwps->display->getheight() / 2,\n"
-                  "                                                            gwps->display->getheight()));\n"
+                  "            gwps->display->set_background(x3ii_aa_row_color(LCD_HEIGHT / 2, LCD_HEIGHT));\n"
                   "            return true;\n"
                   "        }\n"
                   "        return false;\n"
@@ -505,15 +517,14 @@ jobs:
                   "    aa_bg_last_bmp = bmp;\n"
                   "    bool changed = x3ii_update_aa_gradient(bmp, gwps->display->screen_type);\n"
                   "    if (changed)\n"
-                  "        gwps->display->set_background(x3ii_aa_row_color(gwps->display->getheight() / 2,\n"
-                  "                                                        gwps->display->getheight()));\n"
+                  "        gwps->display->set_background(x3ii_aa_row_color(LCD_HEIGHT / 2, LCD_HEIGHT));\n"
                   "    return changed;\n"
                   "}\n"
                   "\n"
                   "static void x3ii_draw_aa_round_corners(struct screen *display, int x, int y, int w, int h)\n"
                   "{\n"
                   "    static const unsigned char inset[8] = { 8, 5, 4, 3, 2, 1, 1, 0 };\n"
-                  "    int disp_h = display->getheight();\n"
+                  "    int disp_h = LCD_HEIGHT;\n"
                   "    unsigned prev_fg = display->get_foreground();\n"
                   "\n"
                   "    for (int i = 0; i < 8; i++)\n"
@@ -541,6 +552,85 @@ jobs:
                   "void draw_album_art(struct gui_wps *gwps, int handle_id, bool clear)",
               ),
               (
+                  "    if (SKINOFFSETTOPTR(get_skin_buffer(gwps->data), pb->backdrop))\n"
+                  "    {\n"
+                  "        struct gui_img *img = SKINOFFSETTOPTR(get_skin_buffer(gwps->data), pb->backdrop);\n"
+                  "        img->bm.data = core_get_data(img->buflib_handle);\n"
+                  "        display->bmp_part(&img->bm, 0, 0, x, y, pb->width, height);\n"
+                  "        flags |= DONT_CLEAR_EXCESS;\n"
+                  "    }",
+                  "#if defined(XDUOO_X3II) && (LCD_DEPTH >= 16) && defined(HAVE_ALBUMART)\n"
+                  "    if (get_current_activity() == ACTIVITY_WPS)\n"
+                  "        x3ii_draw_aa_gradient_subrect(display, x, y, width, height);\n"
+                  "#endif\n"
+                  "    if (SKINOFFSETTOPTR(get_skin_buffer(gwps->data), pb->backdrop))\n"
+                  "    {\n"
+                  "        struct gui_img *img = SKINOFFSETTOPTR(get_skin_buffer(gwps->data), pb->backdrop);\n"
+                  "        img->bm.data = core_get_data(img->buflib_handle);\n"
+                  "        display->bmp_part(&img->bm, 0, 0, x, y, pb->width, height);\n"
+                  "        flags |= DONT_CLEAR_EXCESS;\n"
+                  "    }",
+              ),
+              (
+                  "        /* clear the line first */\n"
+                  "        display->set_drawmode(DRMODE_SOLID|DRMODE_INVERSEVID);\n"
+                  "        display->fillrect(0, line*string_height, viewport_width, string_height);\n"
+                  "        display->set_drawmode(DRMODE_SOLID);\n"
+                  "\n"
+                  "        /* Nasty hack: we output an empty scrolling string,\n"
+                  "        which will reset the scroller for that line */\n"
+                  "        display->puts_scroll(0, line, (unsigned char *)\"\");\n"
+                  "        line *= string_height;\n"
+                  "        center_xpos = (viewport_width-center_width)/2;\n"
+                  "        right_xpos = viewport_width-right_width;\n"
+                  "        /* print aligned strings. print whole line at once so that %Vs works\n"
+                  "         * across the full viewport width */\n"
+                  "        char *left   = format_align->left   ?: \"\";\n"
+                  "        char *center = format_align->center ?: \"\";\n"
+                  "        char *right  = format_align->right  ?: \"\";\n"
+                  "\n"
+                  "        display->put_line(0, line, linedes, \"$t$*s$t$*s$t\", left_width == 0 ? \"\" : left ,\n"
+                  "                center_xpos - left_width, center_width == 0 ? \"\" : center,\n"
+                  "                right_xpos - center_xpos - center_width, right_width == 0 ? \"\" : right);",
+                  "        /* clear the line first */\n"
+                  "#if defined(XDUOO_X3II) && (LCD_DEPTH >= 16) && defined(HAVE_ALBUMART)\n"
+                  "        if (get_current_activity() == ACTIVITY_WPS)\n"
+                  "        {\n"
+                  "            x3ii_draw_aa_gradient_subrect(display, 0, line * string_height,\n"
+                  "                                          viewport_width, string_height);\n"
+                  "            linedes->style = STYLE_NONE;\n"
+                  "            display->set_drawmode(DRMODE_FG);\n"
+                  "        }\n"
+                  "        else\n"
+                  "        {\n"
+                  "            display->set_drawmode(DRMODE_SOLID|DRMODE_INVERSEVID);\n"
+                  "            display->fillrect(0, line*string_height, viewport_width, string_height);\n"
+                  "            display->set_drawmode(DRMODE_SOLID);\n"
+                  "        }\n"
+                  "#else\n"
+                  "        display->set_drawmode(DRMODE_SOLID|DRMODE_INVERSEVID);\n"
+                  "        display->fillrect(0, line*string_height, viewport_width, string_height);\n"
+                  "        display->set_drawmode(DRMODE_SOLID);\n"
+                  "#endif\n"
+                  "\n"
+                  "        /* Nasty hack: we output an empty scrolling string,\n"
+                  "        which will reset the scroller for that line */\n"
+                  "        display->puts_scroll(0, line, (unsigned char *)\"\");\n"
+                  "        line *= string_height;\n"
+                  "        center_xpos = (viewport_width-center_width)/2;\n"
+                  "        right_xpos = viewport_width-right_width;\n"
+                  "        /* print aligned strings. print whole line at once so that %Vs works\n"
+                  "         * across the full viewport width */\n"
+                  "        char *left   = format_align->left   ?: \"\";\n"
+                  "        char *center = format_align->center ?: \"\";\n"
+                  "        char *right  = format_align->right  ?: \"\";\n"
+                  "\n"
+                  "        display->put_line(0, line, linedes, \"$t$*s$t$*s$t\", left_width == 0 ? \"\" : left ,\n"
+                  "                center_xpos - left_width, center_width == 0 ? \"\" : center,\n"
+                  "                right_xpos - center_xpos - center_width, right_width == 0 ? \"\" : right);\n"
+                  "        display->set_drawmode(DRMODE_SOLID);",
+              ),
+              (
                   "    if (!clear)\n"
                   "    {\n"
                   "        /* Draw the bitmap */\n"
@@ -562,7 +652,7 @@ jobs:
               ),
           ])
 
-          # 12. Sync dominant color BEFORE drawing, repaint full screen & per-viewport gradient slices
+          # 12. Sync dominant color BEFORE drawing, track active viewport Y, repaint full screen & per-viewport gradient slices
           patch_file("apps/gui/skin_engine/skin_render.c", [
               (
                   "    /* Framebuffer is likely dirty */\n"
@@ -607,10 +697,19 @@ jobs:
                   "    }",
               ),
               (
+                  "        display->set_viewport_ex(&skin_viewport->vp, VP_FLAG_VP_SET_CLEAN);\n"
+                  "\n"
                   "        if ((vp_refresh_mode&SKIN_REFRESH_ALL) == SKIN_REFRESH_ALL)\n"
                   "        {\n"
                   "            display->clear_viewport();\n"
                   "        }",
+                  "        display->set_viewport_ex(&skin_viewport->vp, VP_FLAG_VP_SET_CLEAN);\n"
+                  "#if defined(XDUOO_X3II) && (LCD_DEPTH >= 16) && defined(HAVE_ALBUMART)\n"
+                  "        extern void x3ii_set_curr_vp_y(int vp_y);\n"
+                  "        if (get_current_activity() == ACTIVITY_WPS)\n"
+                  "            x3ii_set_curr_vp_y(skin_viewport->vp.y);\n"
+                  "#endif\n"
+                  "\n"
                   "        if ((vp_refresh_mode&SKIN_REFRESH_ALL) == SKIN_REFRESH_ALL)\n"
                   "        {\n"
                   "#if defined(XDUOO_X3II) && (LCD_DEPTH >= 16) && defined(HAVE_ALBUMART)\n"
