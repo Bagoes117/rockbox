@@ -67,6 +67,102 @@ jobs:
           with open("./tools/rockboxdev-nobt.sh", "w") as f:
               f.write(patched)
           print(f"Replaced {end - start} bytes cleanly.")
+          # 24-29. Inline lossless bit depth (%fc | %u-bit | %fk kHz | %fb kbps) for X3II
+          patch_file("lib/rbcodec/metadata/metadata.h", [
+              (
+                  "    unsigned long frequency;\n"
+                  ,
+                  "    unsigned long frequency;\n"
+                  "#if defined(XDUOO_X3II)\n"
+                  "    unsigned char bits_per_sample;\n"
+                  "#endif\n"
+              ),
+          ])
+          patch_file("lib/rbcodec/metadata/flac.c", [
+              (
+                  "            id3->frequency = (buf[10] << 12) | (buf[11] << 4)\n"
+                  "                | ((buf[12] & 0xf0) >> 4);\n"
+                  ,
+                  "            id3->frequency = (buf[10] << 12) | (buf[11] << 4)\n"
+                  "                | ((buf[12] & 0xf0) >> 4);\n"
+                  "#if defined(XDUOO_X3II)\n"
+                  "            id3->bits_per_sample = (unsigned char)((((buf[12] & 0x01) << 4) | ((buf[13] & 0xf0) >> 4)) + 1);\n"
+                  "#endif\n"
+              ),
+          ])
+          patch_file("lib/rbcodec/metadata/wave.c", [
+              (
+                  "    /* wBitsPerSample */\n"
+                  "    fmt->bitspersample = buf[14] | (buf[15] << 8);\n"
+                  ,
+                  "    /* wBitsPerSample */\n"
+                  "    fmt->bitspersample = buf[14] | (buf[15] << 8);\n"
+                  "#if defined(XDUOO_X3II)\n"
+                  "    if (fmt->bitspersample > 0 && fmt->bitspersample <= 64)\n"
+                  "        id3->bits_per_sample = (unsigned char)fmt->bitspersample;\n"
+                  "#endif\n"
+              ),
+          ])
+          patch_file("lib/rbcodec/metadata/aiff.c", [
+              (
+                  "            /* save format infos */\n"
+                  "            id3->bitrate = ((buf[6]<<8)|buf[7]) * numChannels * id3->frequency;\n"
+                  ,
+                  "            /* save format infos */\n"
+                  "#if defined(XDUOO_X3II)\n"
+                  "            {\n"
+                  "                int bps = (buf[6] << 8) | buf[7];\n"
+                  "                if (bps > 0 && bps <= 64)\n"
+                  "                    id3->bits_per_sample = (unsigned char)bps;\n"
+                  "            }\n"
+                  "#endif\n"
+                  "            id3->bitrate = ((buf[6]<<8)|buf[7]) * numChannels * id3->frequency;\n"
+              ),
+          ])
+          patch_file("lib/rbcodec/metadata/wavpack.c", [
+              (
+                  "        if (totalsamples == (uint32_t) -1 && blockindex == 0)\n"
+                  "            totalsamples = trial_totalsamples;\n"
+                  ,
+                  "        if (totalsamples == (uint32_t) -1 && blockindex == 0)\n"
+                  "            totalsamples = trial_totalsamples;\n"
+                  "#if defined(XDUOO_X3II)\n"
+                  "        if (id3->bits_per_sample == 0)\n"
+                  "            id3->bits_per_sample = (unsigned char)(((flags & 3) + 1) * 8);\n"
+                  "#endif\n"
+              ),
+          ])
+          patch_file("apps/gui/skin_engine/skin_tokens.c", [
+              (
+                  "            case SKIN_TOKEN_FILE_CODEC:\n"
+                  "                if (intval)\n"
+                  "                {\n"
+                  "                    if(id3->codectype == AFMT_UNKNOWN)\n"
+                  "                        *intval = AFMT_NUM_CODECS;\n"
+                  "                    else\n"
+                  "                        *intval = id3->codectype;\n"
+                  "                }\n"
+                  "                return get_codectype(id3);\n"
+                  ,
+                  "            case SKIN_TOKEN_FILE_CODEC:\n"
+                  "                if (intval)\n"
+                  "                {\n"
+                  "                    if(id3->codectype == AFMT_UNKNOWN)\n"
+                  "                        *intval = AFMT_NUM_CODECS;\n"
+                  "                    else\n"
+                  "                        *intval = id3->codectype;\n"
+                  "                }\n"
+                  "#if defined(XDUOO_X3II)\n"
+                  "                if (id3->bits_per_sample > 0)\n"
+                  "                {\n"
+                  '                    snprintf(buf, buf_size, "%s | %u-bit",\n'
+                  "                             get_codectype(id3), (unsigned)id3->bits_per_sample);\n"
+                  "                    return buf;\n"
+                  "                }\n"
+                  "#endif\n"
+                  "                return get_codectype(id3);\n"
+              ),
+          ])
           PYEOF
           bash -n ./tools/rockboxdev-nobt.sh
           chmod +x ./tools/rockboxdev-nobt.sh
@@ -634,47 +730,75 @@ jobs:
                   "    return target_changed;\n"
                   "}\n"
                   "\n"
-                  "static void x3ii_draw_aa_round_corners(struct screen *display, int x, int y, int w, int h)\n"
+                  "static void x3ii_draw_aa_round_corners(struct screen *display, const struct bitmap *bmp,\n"
+                  "                                       int x, int y, int w, int h)\n"
                   "{\n"
-                  "    static const unsigned char inset[8] = { 8, 5, 4, 3, 2, 1, 1, 0 };\n"
-                  "    /* 1-pixel anti-alias fringe softening outside each curved corner edge */\n"
-                  "    static const unsigned char aa_edge[8] = { 1, 1, 1, 1, 1, 1, 0, 0 };\n"
-                  "    int disp_h = LCD_HEIGHT;\n"
+                  "    /* 4x4 supersampled R=12 smooth circular corner mask (0=bg, 16=album art) */\n"
+                  "    static const unsigned char aa_cov[12][12] = {\n"
+                  "        {  0,  0,  0,  0,  0,  0,  0,  2,  7, 12, 15, 16 },\n"
+                  "        {  0,  0,  0,  0,  0,  2, 10, 16, 16, 16, 16, 16 },\n"
+                  "        {  0,  0,  0,  0,  6, 15, 16, 16, 16, 16, 16, 16 },\n"
+                  "        {  0,  0,  0,  6, 16, 16, 16, 16, 16, 16, 16, 16 },\n"
+                  "        {  0,  0,  6, 16, 16, 16, 16, 16, 16, 16, 16, 16 },\n"
+                  "        {  0,  2, 15, 16, 16, 16, 16, 16, 16, 16, 16, 16 },\n"
+                  "        {  0, 10, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16 },\n"
+                  "        {  2, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16 },\n"
+                  "        {  7, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16 },\n"
+                  "        { 12, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16 },\n"
+                  "        { 15, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16 },\n"
+                  "        { 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16 },\n"
+                  "    };\n"
+                  "    const int r = 12;\n"
+                  "    if (!bmp || !bmp->data || w < r * 2 || h < r * 2)\n"
+                  "        return;\n"
+                  "    const fb_data *pixels = (const fb_data *)bmp->data;\n"
+                  "    int stride = STRIDE(display->screen_type, bmp->width, bmp->height);\n"
                   "    unsigned prev_fg = display->get_foreground();\n"
                   "    if (!aa_lut_valid)\n"
                   "        x3ii_rebuild_aa_lut();\n"
                   "\n"
-                  "    for (int i = 0; i < 8; i++)\n"
+                  "    for (int cy = 0; cy < r; cy++)\n"
                   "    {\n"
-                  "        int n = inset[i];\n"
-                  "        if (n <= 0)\n"
-                  "            continue;\n"
-                  "        int yt = y + i;\n"
-                  "        int yb = y + h - 1 - i;\n"
-                  "        unsigned ct = x3ii_aa_row_color(yt, disp_h);\n"
-                  "        unsigned cb = x3ii_aa_row_color(yb, disp_h);\n"
-                  "\n"
-                  "        display->set_foreground(ct);\n"
-                  "        display->hline(x, x + n - 1, yt);\n"
-                  "        display->hline(x + w - n, x + w - 1, yt);\n"
-                  "\n"
-                  "        display->set_foreground(cb);\n"
-                  "        display->hline(x, x + n - 1, yb);\n"
-                  "        display->hline(x + w - n, x + w - 1, yb);\n"
-                  "\n"
-                  "        if (aa_edge[i])\n"
+                  "        for (int cx = 0; cx < r; cx++)\n"
                   "        {\n"
-                  "            int rti = x3ii_clamp(yt, 0, LCD_HEIGHT - 1);\n"
-                  "            int rbi = x3ii_clamp(yb, 0, LCD_HEIGHT - 1);\n"
-                  "            /* Subtle darkened 50% edge blend toward gradient color for smoother corner curvature */\n"
-                  "            unsigned ft = LCD_RGBPACK((aa_row_r[rti] * 3) >> 2, (aa_row_g[rti] * 3) >> 2, (aa_row_b[rti] * 3) >> 2);\n"
-                  "            unsigned fb = LCD_RGBPACK((aa_row_r[rbi] * 3) >> 2, (aa_row_g[rbi] * 3) >> 2, (aa_row_b[rbi] * 3) >> 2);\n"
-                  "            display->set_foreground(ft);\n"
-                  "            display->drawpixel(x + n, yt);\n"
-                  "            display->drawpixel(x + w - 1 - n, yt);\n"
-                  "            display->set_foreground(fb);\n"
-                  "            display->drawpixel(x + n, yb);\n"
-                  "            display->drawpixel(x + w - 1 - n, yb);\n"
+                  "            unsigned a = aa_cov[cy][cx];\n"
+                  "            if (a >= 16)\n"
+                  "                continue;\n"
+                  "            const int coords[4][2] = {\n"
+                  "                { cx,         cy         },\n"
+                  "                { w - 1 - cx, cy         },\n"
+                  "                { cx,         h - 1 - cy },\n"
+                  "                { w - 1 - cx, h - 1 - cy },\n"
+                  "            };\n"
+                  "            for (int c = 0; c < 4; c++)\n"
+                  "            {\n"
+                  "                int lx = coords[c][0];\n"
+                  "                int ly = coords[c][1];\n"
+                  "                int sy = x3ii_clamp(x3ii_curr_vp_y + y + ly, 0, LCD_HEIGHT - 1);\n"
+                  "                if (a == 0)\n"
+                  "                {\n"
+                  "                    display->set_foreground(aa_row_lut[sy]);\n"
+                  "                }\n"
+                  "                else if (lx < bmp->width && ly < bmp->height)\n"
+                  "                {\n"
+                  "                    fb_data px = pixels[ly * stride + lx];\n"
+                  "#if (LCD_PIXELFORMAT == XRGB8888)\n"
+                  "                    unsigned ar = px.r, ag = px.g, ab = px.b;\n"
+                  "#else\n"
+                  "                    unsigned ar = RGB_UNPACK_RED(px), ag = RGB_UNPACK_GREEN(px), ab = RGB_UNPACK_BLUE(px);\n"
+                  "#endif\n"
+                  "                    unsigned inv = 16 - a;\n"
+                  "                    unsigned rr = (ar * a + (unsigned)aa_row_r[sy] * inv + 8) >> 4;\n"
+                  "                    unsigned gg = (ag * a + (unsigned)aa_row_g[sy] * inv + 8) >> 4;\n"
+                  "                    unsigned bb = (ab * a + (unsigned)aa_row_b[sy] * inv + 8) >> 4;\n"
+                  "                    display->set_foreground(LCD_RGBPACK(rr, gg, bb));\n"
+                  "                }\n"
+                  "                else\n"
+                  "                {\n"
+                  "                    display->set_foreground(aa_row_lut[sy]);\n"
+                  "                }\n"
+                  "                display->drawpixel(x + lx, y + ly);\n"
+                  "            }\n"
                   "        }\n"
                   "    }\n"
                   "    display->set_foreground(prev_fg);\n"
@@ -836,8 +960,8 @@ jobs:
                   "                                        bmp->width, bmp->height),\n"
                   "                                   x, y, width, height);\n"
                   "#if defined(XDUOO_X3II) && (LCD_DEPTH >= 16)\n"
-                  "        if (width >= 20 && height >= 20)\n"
-                  "            x3ii_draw_aa_round_corners(gwps->display, x, y, width, height);\n"
+                  "        if (width >= 24 && height >= 24)\n"
+                  "            x3ii_draw_aa_round_corners(gwps->display, bmp, x, y, width, height);\n"
                   "#endif",
               ),
           ])
