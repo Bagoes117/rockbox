@@ -2107,27 +2107,6 @@ jobs:
               ),
           ])
 
-          # 23. exFAT sequential read-ahead hint via posix_fadvise() (firmware/target/hosted/filesystem-app.c)
-          patch_file("firmware/target/hosted/filesystem-app.c", [
-              (
-                  "#include <limits.h>\n",
-                  "#include <limits.h>\n"
-                  "#if defined(XDUOO_X3II)\n"
-                  "#include <fcntl.h>\n"
-                  "#endif\n",
-              ),
-              (
-                  "    oflag |= O_CLOEXEC;\n"
-                  "    return os_open(fpath, oflag __OPEN_MODE_ARG);",
-                  "    oflag |= O_CLOEXEC;\n"
-                  "    int fd = os_open(fpath, oflag __OPEN_MODE_ARG);\n"
-                  "#if defined(XDUOO_X3II) && defined(POSIX_FADV_SEQUENTIAL)\n"
-                  "    if (fd >= 0 && (oflag & O_ACCMODE) == O_RDONLY)\n"
-                  "        (void)posix_fadvise(fd, 0, 0, POSIX_FADV_SEQUENTIAL);\n"
-                  "#endif\n"
-                  "    return fd;",
-              ),
-          ])
           # 24-30. Consistent lossless bit depth (%fc | %u-bit | %fk kHz | %fb kbps) for FLAC/WAV/AIFF/WV/DSD
           patch_file("lib/rbcodec/metadata/metadata.h", [
               (
@@ -2229,7 +2208,7 @@ jobs:
                   "                }\n"
               ),
           ])
-          # 31. Database/tagcache audit: exFAT junk skip, curpath bounds guard, 128-entry prefetch & keep-awake during DB build
+          # 31. Database/tagcache clean rewrite: exFAT junk skip, curpath bounds guard & UI-thread-only keep-awake
           patch_file("apps/tagcache.c", [
               (
                   '#ifndef __PCTOOL__\n'
@@ -2243,29 +2222,7 @@ jobs:
                   '#if defined(XDUOO_X3II)\n'
                   '#include "backlight.h"\n'
                   '#include "powermgmt.h"\n'
-                  'static long x3ii_tc_keepalive_tick = 0;\n'
-                  'static void x3ii_tagcache_keep_awake(void)\n'
-                  '{\n'
-                  '    if (x3ii_tc_keepalive_tick == 0 ||\n'
-                  '        TIME_AFTER(current_tick, x3ii_tc_keepalive_tick + 5 * HZ))\n'
-                  '    {\n'
-                  '        x3ii_tc_keepalive_tick = current_tick;\n'
-                  '        backlight_on();\n'
-                  '        reset_poweroff_timer();\n'
-                  '    }\n'
-                  '}\n'
                   '#endif\n'
-                  '#endif\n'
-              ),
-              (
-                  '/* How much to pre-load entries while committing to prevent seeking. */\n'
-                  '#define IDX_BUF_DEPTH 64\n'
-                  ,
-                  '/* How much to pre-load entries while committing to prevent seeking. */\n'
-                  '#if defined(XDUOO_X3II)\n'
-                  '#define IDX_BUF_DEPTH 128\n'
-                  '#else\n'
-                  '#define IDX_BUF_DEPTH 64\n'
                   '#endif\n'
               ),
               (
@@ -2299,29 +2256,14 @@ jobs:
                   '                    sizeof (curpath) - len);\n'
               ),
               (
-                  '    total_entry_count++;\n'
-                  '\n'
-                  '    #undef ADD_TAG\n'
+                  '    static long talked_tick = 0;\n'
+                  '    bool retval = false;\n'
                   ,
-                  '    total_entry_count++;\n'
-                  '#if defined(XDUOO_X3II) && !defined(__PCTOOL__)\n'
-                  '    x3ii_tagcache_keep_awake();\n'
+                  '    static long talked_tick = 0;\n'
+                  '#if defined(XDUOO_X3II)\n'
+                  '    long x3ii_keepalive_tick = 0;\n'
                   '#endif\n'
-                  '\n'
-                  '    #undef ADD_TAG\n'
-              ),
-              (
-                  '    cpu_boost(true);\n'
-                  '\n'
-                  '    logf("Scanning files...");\n'
-                  ,
-                  '    cpu_boost(true);\n'
-                  '#if defined(XDUOO_X3II) && !defined(__PCTOOL__)\n'
-                  '    x3ii_tc_keepalive_tick = 0;\n'
-                  '    x3ii_tagcache_keep_awake();\n'
-                  '#endif\n'
-                  '\n'
-                  '    logf("Scanning files...");\n'
+                  '    bool retval = false;\n'
               ),
               (
                   '    while (tagcache_is_modifying())\n'
@@ -2331,7 +2273,13 @@ jobs:
                   '    while (tagcache_is_modifying())\n'
                   '    {\n'
                   '#if defined(XDUOO_X3II)\n'
-                  '        x3ii_tagcache_keep_awake();\n'
+                  '        if (x3ii_keepalive_tick == 0 ||\n'
+                  '            TIME_AFTER(current_tick, x3ii_keepalive_tick + 5 * HZ))\n'
+                  '        {\n'
+                  '            x3ii_keepalive_tick = current_tick;\n'
+                  '            backlight_on();\n'
+                  '            reset_poweroff_timer();\n'
+                  '        }\n'
                   '#endif\n'
                   '        stat = tagcache_get_stat();\n'
               ),
