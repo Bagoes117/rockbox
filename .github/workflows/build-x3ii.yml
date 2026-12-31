@@ -2342,13 +2342,14 @@ jobs:
           _M = (255, 0, 255)
           _BG = (36, 40, 52)
           def _ri(fn):
+              _ISZ = 32
               im = Image.new("RGBA", (96, 96), (0, 0, 0, 0))
               fn(ImageDraw.Draw(im))
-              sm = im.resize((24, 24), Image.Resampling.LANCZOS)
-              out = Image.new("RGB", (24, 24), _M)
+              sm = im.resize((_ISZ, _ISZ), Image.Resampling.LANCZOS)
+              out = Image.new("RGB", (_ISZ, _ISZ), _M)
               spx, opx = sm.load(), out.load()
-              for _y in range(24):
-                  for _x in range(24):
+              for _y in range(_ISZ):
+                  for _x in range(_ISZ):
                       _r, _g, _b, _a = spx[_x, _y]
                       if _a >= 245:
                           opx[_x, _y] = (_r, _g, _b)
@@ -2446,10 +2447,10 @@ jobs:
               _qmk, _sld, _pcirc, _mln, lambda d: _fold(d, _BLUE, True), _rec, _wav, _gear,
               _chip, _pcirc, _dsp, _dsp, _rad, lambda d: _fold(d, _SLATE, True), _eq, _rb,
           ]
-          _strip = Image.new("RGB", (24, 24 * len(_slots)), _M)
+          _strip = Image.new("RGB", (32, 32 * len(_slots)), _M)
           for _idx, _fn in enumerate(_slots):
-              _strip.paste(_ri(_fn), (0, _idx * 24))
-          _strip.save(os.path.join(ICONS, "uapp_icons.24x24.bmp"), format="BMP")
+              _strip.paste(_ri(_fn), (0, _idx * 32))
+          _strip.save(os.path.join(ICONS, "uapp_icons.32x32.bmp"), format="BMP")
           def _doc(d, col=_SLATE):
               d.rounded_rectangle((22, 14, 74, 82), radius=8, outline=col, width=6)
               for _y in (34, 48, 62): d.rounded_rectangle((34, _y, 62, _y + 6), radius=2, fill=_W)
@@ -2458,10 +2459,10 @@ jobs:
               d.ellipse((28, 32, 40, 44), fill=_GOLD)
               d.polygon([(24, 68), (44, 46), (56, 58), (64, 50), (74, 68)], fill=_SLATE)
           _vslots = [_doc, _img_ic, _chip, _bmk, _sld, _font, _globe, _wav, _pcirc, _plug, lambda d: _doc(d, _BLUE)]
-          _vstrip = Image.new("RGB", (24, 24 * len(_vslots)), _M)
+          _vstrip = Image.new("RGB", (32, 32 * len(_vslots)), _M)
           for _idx, _fn in enumerate(_vslots):
-              _vstrip.paste(_ri(_fn), (0, _idx * 24))
-          _vstrip.save(os.path.join(ICONS, "uapp_viewers.24x24.bmp"), format="BMP")
+              _vstrip.paste(_ri(_fn), (0, _idx * 32))
+          _vstrip.save(os.path.join(ICONS, "uapp_viewers.32x32.bmp"), format="BMP")
 
           M, W, D, T = (255, 0, 255), (255, 255, 255), (165, 165, 175), (115, 115, 125)
           def save(img, name):
@@ -2528,11 +2529,8 @@ jobs:
               d.polygon([(14, oy + 11), (18, oy + 14), (14, oy + 17)], fill=c)
           save(shuf, "shuffle.bmp")
 
-          sbs_bg = Image.new("RGB", (240, 28))
+          sbs_bg = Image.new("RGB", (240, 28), (27, 31, 42))
           d = ImageDraw.Draw(sbs_bg)
-          for _y in range(27):
-              _t = _y / 26.0
-              d.line((0, _y, 239, _y), fill=(int(round(24 + 6 * _t)), int(round(28 + 7 * _t)), int(round(38 + 10 * _t))))
           d.line((0, 27, 239, 27), fill=(52, 60, 82))
           save(sbs_bg, "sbs_bg.bmp")
 
@@ -2582,28 +2580,36 @@ jobs:
           %xl(H,sbs_hold.bmp,0,0)
 
           %Vi(-,0,28,240,292,-)
+          %Vf(FFFFFF)
+          %Vb(242834)
 
           %V(0,0,240,28,-)
+          %Vb(1B1F2A)
           %xd(B)
 
           # Left: Battery pill + % (+ when charging)
           %V(10,9,18,10,-)
+          %Vb(1B1F2A)
           %?bc<%xd(Tb)|%xd(Ta)>
 
           %V(32,7,54,15,3)
+          %Vb(1B1F2A)
           %Vf(ECECF2)
           %al%bl%%%?bc< +|>
 
           # Center: Exact optical center clock
           %V(88,6,64,17,2)
+          %Vb(1B1F2A)
           %Vf(FFFFFF)
           %ac%cH:%cM
 
           # Right: Active status icon + volume (dB)
           %V(154,8,12,12,-)
+          %Vb(1B1F2A)
           %?mh<%xd(H)|%?mp<|%xd(Pa)|%xd(Pb)|%xd(Pc)|%xd(Pd)>>
 
           %V(168,7,62,15,3)
+          %Vb(1B1F2A)
           %Vf(ECECF2)
           %ar%pv dB
           """
@@ -2684,9 +2690,9 @@ jobs:
           cfg_text = """# UAPP-Style Dynamic Theme for xDuoo X3II (240x320)
           sbs: /.rockbox/wps/uapp_x3ii_dynamic.sbs
           wps: /.rockbox/wps/uapp_x3ii_dynamic.wps
-          font: /.rockbox/fonts/19-Nimbus.fnt
-          iconset: /.rockbox/icons/uapp_icons.24x24.bmp
-          viewers iconset: /.rockbox/icons/uapp_viewers.24x24.bmp
+          font: /.rockbox/fonts/21-Adobe-Helvetica.fnt
+          iconset: /.rockbox/icons/uapp_icons.32x32.bmp
+          viewers iconset: /.rockbox/icons/uapp_viewers.32x32.bmp
           foreground color: FFFFFF
           background color: 242834
           line selector type: bar (gradient)
