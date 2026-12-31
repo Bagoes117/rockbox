@@ -1840,35 +1840,214 @@ jobs:
               ),
           ])
 
-          # 21. Deep audit: stale sysfs status & ALSA volume clamp in firmware/target/hosted/xduoo/xduoolinux_codec.c
+          # 21. Deep AK4490EN DAC audit: cached/clamped filters, soft-mute wrap, hw_init guard & volume dedup
           patch_file("firmware/target/hosted/xduoo/xduoolinux_codec.c", [
               (
-                  "    sysfs_get_int(sysfs_lo_switch, &status);\n"
-                  "    if (status) ps = 1; // lineout\n"
-                  "\n"
-                  "    sysfs_get_int(sysfs_hs_switch, &status);\n"
-                  "    if (status) ps = 2; // headset\n",
-                  "    status = 0;\n"
-                  "    sysfs_get_int(sysfs_lo_switch, &status);\n"
-                  "    if (status) ps = 1; // lineout\n"
-                  "\n"
-                  "    status = 0;\n"
-                  "    sysfs_get_int(sysfs_hs_switch, &status);\n"
-                  "    if (status) ps = 2; // headset\n",
+                  'static long int vol_l_hw = 255;\n'
+                  'static long int vol_r_hw = 255;\n'
+                  'static long int last_ps = -1;\n'
+                  '\n'
+                  'static int muted = -1;\n'
+                  ,
+                  'static long int vol_l_hw = 255;\n'
+                  'static long int vol_r_hw = 255;\n'
+                  'static long int last_hw_l = -1;\n'
+                  'static long int last_hw_r = -1;\n'
+                  'static long int last_ps = -1;\n'
+                  'static int last_filter = 0;\n'
+                  'static int last_filter_hw = -1;\n'
+                  '\n'
+                  'static int muted = -1;\n'
+                  '\n'
+                  'static void xduoo_apply_filter_hw(int value, bool soft_mute_wrap)\n'
+                  '{\n'
+                  '#if defined(XDUOO_X3II)\n'
+                  '    if (value < 0) value = 0;\n'
+                  '    else if (value > 4) value = 4;\n'
+                  '    last_filter = value;\n'
+                  '    if (!hw_init || last_filter_hw == value)\n'
+                  '        return;\n'
+                  '    if (!alsa_has_control("AK4490 Digital Filter"))\n'
+                  '        return;\n'
+                  '    bool use_sm = soft_mute_wrap && !muted && alsa_has_control("AK4490 Soft Mute");\n'
+                  '    if (use_sm)\n'
+                  '        alsa_controls_set_bool("AK4490 Soft Mute", true);\n'
+                  '    long int value_hw = value;\n'
+                  '    alsa_controls_set_ints("AK4490 Digital Filter", 1, &value_hw);\n'
+                  '    last_filter_hw = value;\n'
+                  '    if (use_sm)\n'
+                  '        alsa_controls_set_bool("AK4490 Soft Mute", false);\n'
+                  '#else\n'
+                  '    (void)value;\n'
+                  '    (void)soft_mute_wrap;\n'
+                  '#endif\n'
+                  '}\n'
               ),
               (
-                  "    } else {\n"
-                  "        l = -vol_l/5;\n"
-                  "        r = -vol_r/5;\n"
-                  "    }",
-                  "    } else {\n"
-                  "        l = -vol_l/5;\n"
-                  "        r = -vol_r/5;\n"
-                  "        if (l < 0) l = 0;\n"
-                  "        else if (l > 255) l = 255;\n"
-                  "        if (r < 0) r = 0;\n"
-                  "        else if (r > 255) r = 255;\n"
-                  "    }",
+                  '    if(mute)\n'
+                  '    {\n'
+                  '        long int ps0 = 0;\n'
+                  '        alsa_controls_set_ints("Output Port Switch", 1, &ps0);\n'
+                  '    }\n'
+                  '    else\n'
+                  '    {\n'
+                  '        last_ps = 0;\n'
+                  '        xduoo_get_outputs();\n'
+                  '    }\n'
+                  ,
+                  '    if(mute)\n'
+                  '    {\n'
+                  '#if defined(XDUOO_X3II)\n'
+                  '        if (alsa_has_control("AK4490 Soft Mute"))\n'
+                  '            alsa_controls_set_bool("AK4490 Soft Mute", true);\n'
+                  '#endif\n'
+                  '        long int ps0 = 0;\n'
+                  '        alsa_controls_set_ints("Output Port Switch", 1, &ps0);\n'
+                  '    }\n'
+                  '    else\n'
+                  '    {\n'
+                  '        last_ps = 0;\n'
+                  '        xduoo_get_outputs();\n'
+                  '#if defined(XDUOO_X3II)\n'
+                  '        xduoo_apply_filter_hw(last_filter, false);\n'
+                  '        if (alsa_has_control("AK4490 Soft Mute"))\n'
+                  '            alsa_controls_set_bool("AK4490 Soft Mute", false);\n'
+                  '#endif\n'
+                  '    }\n'
+              ),
+              (
+                  '    sysfs_get_int(sysfs_lo_switch, &status);\n'
+                  '    if (status) ps = 1; // lineout\n'
+                  '\n'
+                  '    sysfs_get_int(sysfs_hs_switch, &status);\n'
+                  '    if (status) ps = 2; // headset\n'
+                  ,
+                  '    status = 0;\n'
+                  '    sysfs_get_int(sysfs_lo_switch, &status);\n'
+                  '    if (status) ps = 1; // lineout\n'
+                  '\n'
+                  '    status = 0;\n'
+                  '    sysfs_get_int(sysfs_hs_switch, &status);\n'
+                  '    if (status) ps = 2; // headset\n'
+              ),
+              (
+                  'void audiohw_close(void)\n'
+                  '{\n'
+                  '    logf("hw close");\n'
+                  '    hw_init = 0;\n'
+                  '    alsa_controls_close();\n'
+                  '}\n'
+                  ,
+                  'void audiohw_close(void)\n'
+                  '{\n'
+                  '    logf("hw close");\n'
+                  '#if defined(XDUOO_X3II)\n'
+                  '    if (hw_init && alsa_has_control("AK4490 Soft Mute"))\n'
+                  '        alsa_controls_set_bool("AK4490 Soft Mute", true);\n'
+                  '#endif\n'
+                  '    hw_init = 0;\n'
+                  '    last_ps = -1;\n'
+                  '    last_hw_l = -1;\n'
+                  '    last_hw_r = -1;\n'
+                  '    last_filter_hw = -1;\n'
+                  '    muted = -1;\n'
+                  '    alsa_controls_close();\n'
+                  '}\n'
+              ),
+              (
+                  '    if (lineout_inserted()) {\n'
+                  '        l = 0;\n'
+                  '        r = 0;\n'
+                  '    } else {\n'
+                  '        l = -vol_l/5;\n'
+                  '        r = -vol_r/5;\n'
+                  '    }\n'
+                  '\n'
+                  '    if (!hw_init)\n'
+                  '       return;\n'
+                  '\n'
+                  '    alsa_controls_set_ints("Left Playback Volume", 1, &l);\n'
+                  '    alsa_controls_set_ints("Right Playback Volume", 1, &r);\n'
+                  ,
+                  '    if (lineout_inserted()) {\n'
+                  '        l = 0;\n'
+                  '        r = 0;\n'
+                  '    } else {\n'
+                  '        l = -vol_l/5;\n'
+                  '        r = -vol_r/5;\n'
+                  '        if (l < 0) l = 0;\n'
+                  '        else if (l > 255) l = 255;\n'
+                  '        if (r < 0) r = 0;\n'
+                  '        else if (r > 255) r = 255;\n'
+                  '    }\n'
+                  '\n'
+                  '    if (!hw_init)\n'
+                  '       return;\n'
+                  '\n'
+                  '    if (l != last_hw_l) {\n'
+                  '        alsa_controls_set_ints("Left Playback Volume", 1, &l);\n'
+                  '        last_hw_l = l;\n'
+                  '    }\n'
+                  '    if (r != last_hw_r) {\n'
+                  '        alsa_controls_set_ints("Right Playback Volume", 1, &r);\n'
+                  '        last_hw_r = r;\n'
+                  '    }\n'
+              ),
+              (
+                  '    if (lineout_inserted()) {\n'
+                  '        l = 0;\n'
+                  '        r = 0;\n'
+                  '    } else {\n'
+                  '        l = -vol_l_hw/5;\n'
+                  '        r = -vol_r_hw/5;\n'
+                  '    }\n'
+                  '\n'
+                  '    alsa_controls_set_ints("Left Playback Volume", 1, &l);\n'
+                  '    alsa_controls_set_ints("Right Playback Volume", 1, &r);\n'
+                  ,
+                  '    if (!hw_init)\n'
+                  '        return;\n'
+                  '\n'
+                  '    if (lineout_inserted()) {\n'
+                  '        l = 0;\n'
+                  '        r = 0;\n'
+                  '    } else {\n'
+                  '        l = -vol_l_hw/5;\n'
+                  '        r = -vol_r_hw/5;\n'
+                  '        if (l < 0) l = 0;\n'
+                  '        else if (l > 255) l = 255;\n'
+                  '        if (r < 0) r = 0;\n'
+                  '        else if (r > 255) r = 255;\n'
+                  '    }\n'
+                  '\n'
+                  '    if (l != last_hw_l) {\n'
+                  '        alsa_controls_set_ints("Left Playback Volume", 1, &l);\n'
+                  '        last_hw_l = l;\n'
+                  '    }\n'
+                  '    if (r != last_hw_r) {\n'
+                  '        alsa_controls_set_ints("Right Playback Volume", 1, &r);\n'
+                  '        last_hw_r = r;\n'
+                  '    }\n'
+              ),
+              (
+                  '#if defined(XDUOO_X3II)\n'
+                  '    long int value_hw = value;\n'
+                  '    alsa_controls_set_ints("AK4490 Digital Filter", 1, &value_hw);\n'
+                  ,
+                  '#if defined(XDUOO_X3II)\n'
+                  '    xduoo_apply_filter_hw(value, true);\n'
+              ),
+              (
+                  'void audiohw_postinit(void)\n'
+                  '{\n'
+                  '    logf("hw postinit");\n'
+                  '}\n'
+                  ,
+                  'void audiohw_postinit(void)\n'
+                  '{\n'
+                  '    logf("hw postinit");\n'
+                  '    xduoo_apply_filter_hw(last_filter, false);\n'
+                  '}\n'
               ),
           ])
 
@@ -2094,6 +2273,20 @@ jobs:
                   '                    sizeof (curpath) - len);\n'
               ),
           ])
+          # 32. Hide 'Rockbox' title line at top of root menu for cleaner X3II UI
+          patch_file("apps/root_menu.c", [
+              (
+                  'static struct menu_callback_with_desc root_menu_desc = {\n'
+                  '        item_callback, ID2P(LANG_ROCKBOX_TITLE), Icon_Rockbox };\n'
+                  ,
+                  'static struct menu_callback_with_desc root_menu_desc = {\n'
+                  '#if defined(XDUOO_X3II)\n'
+                  '        item_callback, NULL, Icon_NOICON };\n'
+                  '#else\n'
+                  '        item_callback, ID2P(LANG_ROCKBOX_TITLE), Icon_Rockbox };\n'
+                  '#endif\n'
+              ),
+          ])
           PYEOF
           echo "=== DIFF VERIFICATION ==="
           git diff --stat
@@ -2141,8 +2334,134 @@ jobs:
           os.makedirs(THEMES, exist_ok=True)
           os.makedirs(ICONS, exist_ok=True)
           REPO = os.environ["GITHUB_WORKSPACE"]
-          for ic_name in ("tango_icons.18x18.bmp", "tango_icons_viewers.18x18.bmp"):
-              shutil.copy2(os.path.join(REPO, "icons", ic_name), os.path.join(ICONS, ic_name))
+          shutil.copy2(os.path.join(REPO, "icons", "tango_icons_viewers.24x24.bmp"), os.path.join(ICONS, "tango_icons_viewers.24x24.bmp"))
+
+          # Modern flat minimalist 24x24 iconset (32 slots matching apps/gui/icon.h)
+          import math as _m
+          _W, _GOLD, _BLUE, _SLATE, _RED = (236, 236, 242), (255, 216, 138), (142, 200, 255), (184, 196, 218), (255, 118, 118)
+          _M = (255, 0, 255)
+          _BG = (36, 40, 52)
+          def _ri(fn):
+              im = Image.new("RGBA", (96, 96), (0, 0, 0, 0))
+              fn(ImageDraw.Draw(im))
+              sm = im.resize((24, 24), Image.Resampling.LANCZOS)
+              out = Image.new("RGB", (24, 24), _M)
+              spx, opx = sm.load(), out.load()
+              for _y in range(24):
+                  for _x in range(24):
+                      _r, _g, _b, _a = spx[_x, _y]
+                      if _a >= 245:
+                          opx[_x, _y] = (_r, _g, _b)
+                      elif _a >= 28:
+                          _inv = 255 - _a
+                          opx[_x, _y] = ((_r * _a + _BG[0] * _inv + 127) // 255,
+                                         (_g * _a + _BG[1] * _inv + 127) // 255,
+                                         (_b * _a + _BG[2] * _inv + 127) // 255)
+              return out
+          def _note(d):
+              d.ellipse((18, 58, 42, 78), fill=_GOLD); d.ellipse((52, 50, 76, 70), fill=_GOLD)
+              d.rounded_rectangle((36, 22, 43, 68), radius=2, fill=_GOLD); d.rounded_rectangle((70, 14, 77, 60), radius=2, fill=_GOLD)
+              d.polygon([(36, 22), (77, 14), (77, 25), (36, 33)], fill=_GOLD)
+          def _fold(d, col=_GOLD, out=False):
+              if out:
+                  d.rounded_rectangle((12, 26, 84, 76), radius=8, outline=col, width=6)
+                  d.polygon([(14, 28), (14, 18), (42, 18), (50, 28)], fill=col)
+              else:
+                  d.polygon([(12, 24), (12, 18), (40, 18), (48, 28), (12, 28)], fill=col)
+                  d.rounded_rectangle((12, 26, 84, 76), radius=9, fill=col)
+                  d.rounded_rectangle((20, 34, 76, 40), radius=3, fill=(224, 180, 98))
+          def _plist(d):
+              for _y in (24, 42, 60): d.rounded_rectangle((14, _y, 56 if _y == 60 else 78, _y + 7), radius=3, fill=_W)
+              d.polygon([(62, 54), (62, 76), (82, 65)], fill=_BLUE)
+          def _chv(d, r=True):
+              d.line((34, 22, 62, 48, 34, 74) if r else (62, 22, 34, 48, 62, 74), fill=_W, width=8, joint="curve")
+          def _wps(d):
+              d.rounded_rectangle((14, 18, 82, 78), radius=10, outline=_BLUE, width=6)
+              d.polygon([(40, 34), (40, 62), (66, 48)], fill=_W)
+          def _chip(d):
+              d.rounded_rectangle((26, 26, 70, 70), radius=6, outline=_SLATE, width=6)
+              d.rounded_rectangle((38, 38, 58, 58), radius=3, fill=_BLUE)
+              for _p in (34, 48, 62):
+                  d.line((_p, 14, _p, 26), fill=_SLATE, width=5); d.line((_p, 70, _p, 82), fill=_SLATE, width=5)
+                  d.line((14, _p, 26, _p), fill=_SLATE, width=5); d.line((70, _p, 82, _p), fill=_SLATE, width=5)
+          def _font(d):
+              d.line((24, 74, 48, 22, 72, 74), fill=_W, width=7, joint="curve"); d.line((33, 56, 63, 56), fill=_W, width=7)
+          def _globe(d):
+              d.ellipse((16, 16, 80, 80), outline=_SLATE, width=6); d.ellipse((34, 16, 62, 80), outline=_SLATE, width=5); d.line((18, 48, 78, 48), fill=_SLATE, width=5)
+          def _sld(d):
+              for _y, _kx in ((26, 36), (48, 62), (70, 44)):
+                  d.line((16, _y, 80, _y), fill=_SLATE, width=6); d.ellipse((_kx - 8, _y - 8, _kx + 8, _y + 8), fill=_BLUE)
+          def _plug(d):
+              for _x in (20, 52):
+                  for _y in (20, 52):
+                      d.rounded_rectangle((_x, _y, _x + 24, _y + 24), radius=6, fill=_BLUE if (_x == 20 and _y == 20) else _SLATE)
+          def _bmk(d): d.polygon([(26, 16), (70, 16), (70, 80), (48, 64), (26, 80)], fill=_GOLD)
+          def _star(d):
+              pts = [(48 + (34 if _i % 2 == 0 else 15) * _m.cos(_m.radians(-90 + _i * 36)), 48 + (34 if _i % 2 == 0 else 15) * _m.sin(_m.radians(-90 + _i * 36))) for _i in range(10)]
+              d.polygon(pts, fill=_GOLD)
+          def _que(d):
+              for _y in (24, 42, 60): d.rounded_rectangle((14, _y, 52 if _y == 60 else 76, _y + 7), radius=3, fill=_W)
+              d.line((68, 54, 68, 76), fill=_BLUE, width=6); d.line((57, 65, 79, 65), fill=_BLUE, width=6)
+          def _mov(d):
+              d.line((32, 70, 32, 26), fill=_BLUE, width=6); d.polygon([(32, 16), (20, 34), (44, 34)], fill=_BLUE)
+              d.line((64, 26, 64, 70), fill=_W, width=6); d.polygon([(64, 80), (52, 62), (76, 62)], fill=_W)
+          def _kbd(d):
+              d.rounded_rectangle((12, 26, 84, 70), radius=8, outline=_SLATE, width=5)
+              for _y in (36, 50):
+                  for _x in (22, 36, 50, 64): d.rectangle((_x, _y, _x + 8, _y + 8), fill=_W)
+              d.rounded_rectangle((28, 58, 68, 64), radius=2, fill=_W)
+          def _qmk(d):
+              d.ellipse((16, 16, 80, 80), outline=_SLATE, width=6); d.arc((35, 28, 61, 50), 190, 20, fill=_W, width=6)
+              d.line((48, 48, 48, 58), fill=_W, width=6); d.ellipse((44, 64, 52, 72), fill=_W)
+          def _pcirc(d):
+              d.ellipse((16, 16, 80, 80), outline=_BLUE, width=6); d.polygon([(41, 32), (41, 64), (66, 48)], fill=_W)
+          def _mln(d):
+              for _y in (26, 45, 64): d.rounded_rectangle((16, _y, 80, _y + 8), radius=4, fill=_W)
+          def _rec(d):
+              d.ellipse((18, 18, 78, 78), outline=_SLATE, width=6); d.ellipse((32, 32, 64, 64), fill=_RED)
+          def _wav(d):
+              for _x, _h in ((20, 14), (34, 30), (48, 46), (62, 26), (76, 14)):
+                  d.rounded_rectangle((_x - 4, 48 - _h // 2, _x + 4, 48 + _h // 2), radius=3, fill=_BLUE)
+          def _gear(d):
+              for _i in range(8):
+                  _a = _m.radians(_i * 45); _cx, _cy = 48 + 30 * _m.cos(_a), 48 + 30 * _m.sin(_a)
+                  d.ellipse((_cx - 8, _cy - 8, _cx + 8, _cy + 8), fill=_SLATE)
+              d.ellipse((24, 24, 72, 72), fill=_SLATE); d.ellipse((36, 36, 60, 60), fill=(0, 0, 0, 0))
+          def _dsp(d):
+              d.rounded_rectangle((14, 20, 82, 66), radius=7, outline=_SLATE, width=6)
+              d.line((48, 66, 48, 78), fill=_SLATE, width=6); d.line((32, 78, 64, 78), fill=_SLATE, width=6)
+          def _rad(d):
+              d.ellipse((40, 42, 56, 58), fill=_W)
+              for _r in (22, 34):
+                  d.arc((48 - _r, 50 - _r, 48 + _r, 50 + _r), 205, 335, fill=_BLUE, width=5)
+                  d.arc((48 - _r, 50 - _r, 48 + _r, 50 + _r), 25, 155, fill=_BLUE, width=5)
+          def _eq(d):
+              for _x, _y1, _c in ((22, 42, _BLUE), (42, 20, _GOLD), (62, 34, _W)):
+                  d.rounded_rectangle((_x, _y1, _x + 12, 76), radius=4, fill=_c)
+          def _rb(d):
+              d.rounded_rectangle((16, 16, 80, 80), radius=18, fill=_BLUE); d.polygon([(39, 32), (39, 64), (66, 48)], fill=(20, 26, 38))
+          _slots = [
+              _note, _fold, _plist, lambda d: _chv(d, True), _wps, _chip, _font, _globe,
+              _sld, _plug, _bmk, _star, _que, _mov, _kbd, lambda d: _chv(d, False),
+              _qmk, _sld, _pcirc, _mln, lambda d: _fold(d, _BLUE, True), _rec, _wav, _gear,
+              _chip, _pcirc, _dsp, _dsp, _rad, lambda d: _fold(d, _SLATE, True), _eq, _rb,
+          ]
+          _strip = Image.new("RGB", (24, 24 * len(_slots)), _M)
+          for _idx, _fn in enumerate(_slots):
+              _strip.paste(_ri(_fn), (0, _idx * 24))
+          _strip.save(os.path.join(ICONS, "uapp_icons.24x24.bmp"), format="BMP")
+          def _doc(d, col=_SLATE):
+              d.rounded_rectangle((22, 14, 74, 82), radius=8, outline=col, width=6)
+              for _y in (34, 48, 62): d.rounded_rectangle((34, _y, 62, _y + 6), radius=2, fill=_W)
+          def _img_ic(d):
+              d.rounded_rectangle((16, 20, 80, 76), radius=8, outline=_BLUE, width=6)
+              d.ellipse((28, 32, 40, 44), fill=_GOLD)
+              d.polygon([(24, 68), (44, 46), (56, 58), (64, 50), (74, 68)], fill=_SLATE)
+          _vslots = [_doc, _img_ic, _chip, _bmk, _sld, _font, _globe, _wav, _pcirc, _plug, lambda d: _doc(d, _BLUE)]
+          _vstrip = Image.new("RGB", (24, 24 * len(_vslots)), _M)
+          for _idx, _fn in enumerate(_vslots):
+              _vstrip.paste(_ri(_fn), (0, _idx * 24))
+          _vstrip.save(os.path.join(ICONS, "uapp_viewers.24x24.bmp"), format="BMP")
 
           M, W, D, T = (255, 0, 255), (255, 255, 255), (165, 165, 175), (115, 115, 125)
           def save(img, name):
@@ -2208,6 +2527,88 @@ jobs:
               d.polygon([(14, oy + 3), (18, oy + 6), (14, oy + 9)], fill=c)
               d.polygon([(14, oy + 11), (18, oy + 14), (14, oy + 17)], fill=c)
           save(shuf, "shuffle.bmp")
+
+          sbs_bg = Image.new("RGB", (240, 28))
+          d = ImageDraw.Draw(sbs_bg)
+          for _y in range(27):
+              _t = _y / 26.0
+              d.line((0, _y, 239, _y), fill=(int(round(24 + 6 * _t)), int(round(28 + 7 * _t)), int(round(38 + 10 * _t))))
+          d.line((0, 27, 239, 27), fill=(52, 60, 82))
+          save(sbs_bg, "sbs_bg.bmp")
+
+          sbs_bat = Image.new("RGB", (18, 20), M)
+          _bd = ImageDraw.Draw(sbs_bat)
+          for _bi, _bc in enumerate(((236, 236, 242), (120, 224, 158))):
+              _oy = _bi * 10
+              _bd.rounded_rectangle((0, _oy, 14, _oy + 9), radius=2, outline=(236, 236, 242), width=1)
+              _bd.rectangle((15, _oy + 3, 17, _oy + 6), fill=(236, 236, 242))
+              _bd.rectangle((2, _oy + 2, 11, _oy + 7), fill=_bc)
+          save(sbs_bat, "sbs_bat.bmp")
+
+          sbs_play = Image.new("RGB", (12, 48), M)
+          d = ImageDraw.Draw(sbs_play)
+          _C, _Y = (140, 210, 255), (255, 216, 138)
+          d.polygon([(2, 1), (2, 10), (10, 5)], fill=_C)
+          d.rectangle((2, 13, 4, 22), fill=W)
+          d.rectangle((7, 13, 9, 22), fill=W)
+          d.polygon([(1, 26), (1, 33), (6, 29)], fill=_C)
+          d.polygon([(6, 26), (6, 33), (11, 29)], fill=_C)
+          d.polygon([(11, 38), (11, 45), (6, 41)], fill=_C)
+          d.polygon([(6, 38), (6, 45), (1, 41)], fill=_C)
+          save(sbs_play, "sbs_play.bmp")
+
+          sbs_hold = Image.new("RGB", (10, 12), M)
+          d = ImageDraw.Draw(sbs_hold)
+          d.arc((2, 1, 7, 6), 180, 360, fill=_Y, width=1)
+          d.line((2, 4, 2, 5), fill=_Y)
+          d.line((7, 4, 7, 5), fill=_Y)
+          d.rounded_rectangle((1, 5, 8, 10), radius=1, fill=_Y)
+          save(sbs_hold, "sbs_hold.bmp")
+
+          sbs_disk = Image.new("RGB", (10, 10), M)
+          d = ImageDraw.Draw(sbs_disk)
+          d.ellipse((1, 1, 8, 8), outline=_C, width=1)
+          d.ellipse((4, 4, 5, 5), fill=_C)
+          save(sbs_disk, "sbs_disk.bmp")
+
+          sbs_text = """# UAPP-Style Symmetric Status Bar for xDuoo X3II (240x320)
+          %wd
+          %Fl(2,14-Adobe-Helvetica-Bold.fnt)
+          %Fl(3,12-Adobe-Helvetica.fnt)
+
+          %xl(B,sbs_bg.bmp,0,0)
+          %xl(T,sbs_bat.bmp,0,0,2)
+          %xl(P,sbs_play.bmp,0,0,4)
+          %xl(H,sbs_hold.bmp,0,0)
+
+          %Vi(-,0,28,240,292,-)
+
+          %V(0,0,240,28,-)
+          %xd(B)
+
+          # Left: Battery pill + % (+ when charging)
+          %V(10,9,18,10,-)
+          %?bc<%xd(Tb)|%xd(Ta)>
+
+          %V(32,7,54,15,3)
+          %Vf(ECECF2)
+          %al%bl%%%?bc< +|>
+
+          # Center: Exact optical center clock
+          %V(88,6,64,17,2)
+          %Vf(FFFFFF)
+          %ac%cH:%cM
+
+          # Right: Active status icon + volume (dB)
+          %V(154,8,12,12,-)
+          %?mh<%xd(H)|%?mp<|%xd(Pa)|%xd(Pb)|%xd(Pc)|%xd(Pd)>>
+
+          %V(168,7,62,15,3)
+          %Vf(ECECF2)
+          %ar%pv dB
+          """
+          with open(os.path.join(WPS, "uapp_x3ii_dynamic.sbs"), "w", encoding="utf-8") as f:
+              f.write("\n".join(line.lstrip() for line in sbs_text.splitlines()) + "\n")
 
           wps_text = """# UAPP-Style Dynamic Theme for xDuoo X3II (240x320)
           %wd
@@ -2281,10 +2682,11 @@ jobs:
               f.write("\n".join(line.lstrip() for line in wps_text.splitlines()) + "\n")
 
           cfg_text = """# UAPP-Style Dynamic Theme for xDuoo X3II (240x320)
+          sbs: /.rockbox/wps/uapp_x3ii_dynamic.sbs
           wps: /.rockbox/wps/uapp_x3ii_dynamic.wps
-          font: /.rockbox/fonts/18-Adobe-Helvetica.fnt
-          iconset: /.rockbox/icons/tango_icons.18x18.bmp
-          viewers iconset: /.rockbox/icons/tango_icons_viewers.18x18.bmp
+          font: /.rockbox/fonts/19-Nimbus.fnt
+          iconset: /.rockbox/icons/uapp_icons.24x24.bmp
+          viewers iconset: /.rockbox/icons/uapp_viewers.24x24.bmp
           foreground color: FFFFFF
           background color: 242834
           line selector type: bar (gradient)
