@@ -2510,6 +2510,94 @@ jobs:
                   '                    }\n'
               ),
           ])
+          patch_file("apps/tree.c", [
+              (
+                  '    if (id3db) {\n'
+                  '        return tagtree_get_icon(&tc);\n'
+                  '    }\n'
+                  ,
+                  '    if (id3db) {\n'
+                  '#if defined(XDUOO_X3II)\n'
+                  '        return tagtree_get_item_icon(&tc, selected_item);\n'
+                  '#else\n'
+                  '        return tagtree_get_icon(&tc);\n'
+                  '#endif\n'
+                  '    }\n'
+              ),
+          ])
+          # 36. Distinct category icons inside Database root menu (Artist/Album/Genre/Year/etc.)
+          patch_file("apps/tagtree.h", [
+              (
+                  'int tagtree_get_icon(struct tree_context* c);\n'
+                  ,
+                  'int tagtree_get_icon(struct tree_context* c);\n'
+                  '#if defined(XDUOO_X3II)\n'
+                  'int tagtree_get_item_icon(struct tree_context* c, int id);\n'
+                  '#endif\n'
+              ),
+          ])
+          patch_file("apps/tagtree.c", [
+              (
+                  'int tagtree_get_icon(struct tree_context* c)\n'
+                  '{\n'
+                  '    int icon = Icon_Folder;\n'
+                  '\n'
+                  '    if (tagtree_get_attr(c) == FILE_ATTR_AUDIO)\n'
+                  '        icon = Icon_Audio;\n'
+                  '\n'
+                  '    return icon;\n'
+                  '}\n'
+                  ,
+                  'int tagtree_get_icon(struct tree_context* c)\n'
+                  '{\n'
+                  '    int icon = Icon_Folder;\n'
+                  '\n'
+                  '    if (tagtree_get_attr(c) == FILE_ATTR_AUDIO)\n'
+                  '        icon = Icon_Audio;\n'
+                  '\n'
+                  '    return icon;\n'
+                  '}\n'
+                  '#if defined(XDUOO_X3II)\n'
+                  'int tagtree_get_item_icon(struct tree_context* c, int id)\n'
+                  '{\n'
+                  '    if (c->currtable == TABLE_ROOT)\n'
+                  '    {\n'
+                  '        char buf[64];\n'
+                  '        const char *name = tagtree_get_entry_name(c, id, buf, sizeof(buf));\n'
+                  '        if (name)\n'
+                  '        {\n'
+                  '            const char *s = (P2ID((unsigned char*)name) >= 0) ? P2STR((unsigned char*)name) : name;\n'
+                  '            if (!strcasecmp(s, "Artist") || !strcasecmp(s, "Album Artist"))\n'
+                  '                return Icon_Voice;\n'
+                  '            if (!strcasecmp(s, "Album"))\n'
+                  '                return Icon_Wps;\n'
+                  '            if (!strcasecmp(s, "Genre"))\n'
+                  '                return Icon_Playlist;\n'
+                  '            if (!strcasecmp(s, "Year"))\n'
+                  '                return Icon_Display_menu;\n'
+                  '            if (!strcasecmp(s, "Composer"))\n'
+                  '                return Icon_Font;\n'
+                  '            if (!strcasecmp(s, "First Letter"))\n'
+                  '                return Icon_Keyboard;\n'
+                  '            if (!strcasecmp(s, "Tracks by"))\n'
+                  '                return Icon_Queued;\n'
+                  '            if (!strcasecmp(s, "Shuffle Songs"))\n'
+                  '                return Icon_Moving;\n'
+                  '            if (!strcasecmp(s, "Search"))\n'
+                  '                return Icon_Questionmark;\n'
+                  '            if (!strcasecmp(s, "User Rating"))\n'
+                  '                return Icon_Preset;\n'
+                  '            if (!strcasecmp(s, "Recently Added"))\n'
+                  '                return Icon_Bookmark;\n'
+                  '            if (!strcasecmp(s, "Track"))\n'
+                  '                return Icon_Audio;\n'
+                  '        }\n'
+                  '    }\n'
+                  '    return tagtree_get_icon(c);\n'
+                  '}\n'
+                  '#endif\n'
+              ),
+          ])
           # 35. Distinct accent header bar for ALL Rockbox sub-menu titles (Main Menu has NULL title)
           patch_file("apps/gui/bitmap/list.c", [
               (
@@ -2910,15 +2998,15 @@ jobs:
           %V(39,22,162,162,-)
           %?C<%Cd|%xd(N)>
 
-          %V(10,190,220,25,2)
+          %V(16,190,208,25,2)
           %Vf(FFFFFF)
           %s%ac%?it<%it|%fn>
 
-          %V(12,216,216,17,3)
+          %V(18,216,204,17,3)
           %Vf(E2E2EC)
           %s%ac%?id<%id| >
 
-          %V(12,233,216,17,3)
+          %V(18,233,204,17,3)
           %Vf(B8C4DA)
           %s%ac%?ia<%ia|%?iA<%iA| >>
 
@@ -2971,12 +3059,70 @@ jobs:
           ui viewport: -
           statusbar: top
           scrollbar: off
-          scroll speed: 12
-          scroll step: 2
-          scroll delay: 1200
+          scroll speed: 10
+          scroll step: 1
+          scroll delay: 1800
           """
           with open(os.path.join(THEMES, "uapp_x3ii_dynamic.cfg"), "w", encoding="utf-8") as f:
               f.write("\n".join(line.lstrip() for line in cfg_text.splitlines()) + "\n")
+
+          EQS = os.path.join(WORK, ".rockbox", "eqs")
+          os.makedirs(EQS, exist_ok=True)
+          eq_presets = {
+              "uapp_flat.cfg": [
+                  ("eq band 0 cutoff", "32"), ("eq band 0 q", "7"), ("eq band 0 gain", "0"),
+                  ("eq band 1 cutoff", "64"), ("eq band 1 q", "10"), ("eq band 1 gain", "0"),
+                  ("eq band 2 cutoff", "125"), ("eq band 2 q", "10"), ("eq band 2 gain", "0"),
+                  ("eq band 3 cutoff", "250"), ("eq band 3 q", "10"), ("eq band 3 gain", "0"),
+                  ("eq band 4 cutoff", "500"), ("eq band 4 q", "10"), ("eq band 4 gain", "0"),
+                  ("eq band 5 cutoff", "1000"), ("eq band 5 q", "10"), ("eq band 5 gain", "0"),
+                  ("eq band 6 cutoff", "2000"), ("eq band 6 q", "10"), ("eq band 6 gain", "0"),
+                  ("eq band 7 cutoff", "4000"), ("eq band 7 q", "10"), ("eq band 7 gain", "0"),
+                  ("eq band 8 cutoff", "8000"), ("eq band 8 q", "10"), ("eq band 8 gain", "0"),
+                  ("eq band 9 cutoff", "16000"), ("eq band 9 q", "7"), ("eq band 9 gain", "0"),
+              ],
+              "uapp_warm.cfg": [
+                  ("eq band 0 cutoff", "32"), ("eq band 0 q", "7"), ("eq band 0 gain", "20"),
+                  ("eq band 1 cutoff", "64"), ("eq band 1 q", "10"), ("eq band 1 gain", "25"),
+                  ("eq band 2 cutoff", "125"), ("eq band 2 q", "10"), ("eq band 2 gain", "20"),
+                  ("eq band 3 cutoff", "250"), ("eq band 3 q", "10"), ("eq band 3 gain", "10"),
+                  ("eq band 4 cutoff", "500"), ("eq band 4 q", "10"), ("eq band 4 gain", "0"),
+                  ("eq band 5 cutoff", "1000"), ("eq band 5 q", "10"), ("eq band 5 gain", "0"),
+                  ("eq band 6 cutoff", "2000"), ("eq band 6 q", "10"), ("eq band 6 gain", "-5"),
+                  ("eq band 7 cutoff", "4000"), ("eq band 7 q", "10"), ("eq band 7 gain", "-10"),
+                  ("eq band 8 cutoff", "8000"), ("eq band 8 q", "10"), ("eq band 8 gain", "-10"),
+                  ("eq band 9 cutoff", "16000"), ("eq band 9 q", "7"), ("eq band 9 gain", "-5"),
+              ],
+              "uapp_vocal.cfg": [
+                  ("eq band 0 cutoff", "32"), ("eq band 0 q", "7"), ("eq band 0 gain", "-15"),
+                  ("eq band 1 cutoff", "64"), ("eq band 1 q", "10"), ("eq band 1 gain", "-10"),
+                  ("eq band 2 cutoff", "125"), ("eq band 2 q", "10"), ("eq band 2 gain", "-5"),
+                  ("eq band 3 cutoff", "250"), ("eq band 3 q", "10"), ("eq band 3 gain", "0"),
+                  ("eq band 4 cutoff", "500"), ("eq band 4 q", "10"), ("eq band 4 gain", "15"),
+                  ("eq band 5 cutoff", "1000"), ("eq band 5 q", "10"), ("eq band 5 gain", "25"),
+                  ("eq band 6 cutoff", "2000"), ("eq band 6 q", "10"), ("eq band 6 gain", "25"),
+                  ("eq band 7 cutoff", "4000"), ("eq band 7 q", "10"), ("eq band 7 gain", "15"),
+                  ("eq band 8 cutoff", "8000"), ("eq band 8 q", "10"), ("eq band 8 gain", "5"),
+                  ("eq band 9 cutoff", "16000"), ("eq band 9 q", "7"), ("eq band 9 gain", "0"),
+              ],
+              "uapp_vshape.cfg": [
+                  ("eq band 0 cutoff", "32"), ("eq band 0 q", "7"), ("eq band 0 gain", "30"),
+                  ("eq band 1 cutoff", "64"), ("eq band 1 q", "10"), ("eq band 1 gain", "30"),
+                  ("eq band 2 cutoff", "125"), ("eq band 2 q", "10"), ("eq band 2 gain", "15"),
+                  ("eq band 3 cutoff", "250"), ("eq band 3 q", "10"), ("eq band 3 gain", "0"),
+                  ("eq band 4 cutoff", "500"), ("eq band 4 q", "10"), ("eq band 4 gain", "-10"),
+                  ("eq band 5 cutoff", "1000"), ("eq band 5 q", "10"), ("eq band 5 gain", "-10"),
+                  ("eq band 6 cutoff", "2000"), ("eq band 6 q", "10"), ("eq band 6 gain", "0"),
+                  ("eq band 7 cutoff", "4000"), ("eq band 7 q", "10"), ("eq band 7 gain", "15"),
+                  ("eq band 8 cutoff", "8000"), ("eq band 8 q", "10"), ("eq band 8 gain", "25"),
+                  ("eq band 9 cutoff", "16000"), ("eq band 9 q", "7"), ("eq band 9 gain", "20"),
+              ],
+          }
+          for eq_name, eq_rows in eq_presets.items():
+              with open(os.path.join(EQS, eq_name), "w", encoding="utf-8") as ef:
+                  ef.write("eq enabled: on\n")
+                  for k, v in eq_rows:
+                      ef.write(f"{k}: {v}\n")
           PYEOF
           cd /tmp/uapp_dyn
           zip -qr "${{ github.workspace }}/build-xduoox3ii/rockbox.zip" .rockbox
@@ -2986,3 +3132,4 @@ jobs:
         with:
           name: rockbox-xduoox3ii
           path: build-xduoox3ii/rockbox.zip
+          retention-days: 14
