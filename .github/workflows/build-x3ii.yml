@@ -19,19 +19,19 @@ jobs:
 
     steps:
       - name: Checkout Rockbox
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 1
 
       - name: Cache mips-linux toolchain (target y, no BT)
         id: cache-tc
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ${{ env.TC_PREFIX }}
           key: rockbox-tc-mipsel-linux-y-nobt-v2
 
       - name: Cache ccache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ${{ env.CCACHE_DIR }}
           key: rockbox-ccache-x3ii-${{ github.run_id }}
@@ -40,7 +40,7 @@ jobs:
 
       - name: Cache Rockbox fonts (20261221)
         id: cache-fonts
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: /tmp/rbfonts
           key: rockbox-fonts-20261221
@@ -2451,6 +2451,110 @@ jobs:
                   '#endif\n'
               ),
           ])
+          # 33. Long-press MENU (BUTTON_OPTION|BUTTON_REPEAT -> ACTION_WPS_QUICKSCREEN) opens live AK4490EN DAC filter menu in WPS
+          patch_file("apps/gui/wps.c", [
+              (
+                  '#ifdef HAVE_QUICKSCREEN\n'
+                  '            case ACTION_WPS_QUICKSCREEN:\n'
+                  ,
+                  '#if defined(XDUOO_X3II) && defined(AUDIOHW_HAVE_FILTER_ROLL_OFF)\n'
+                  '            case ACTION_WPS_QUICKSCREEN:\n'
+                  '            {\n'
+                  '                const struct settings_list *s = find_setting(&global_settings.roll_off);\n'
+                  '                if (s)\n'
+                  '                {\n'
+                  '                    gwps_leave_wps(true);\n'
+                  '                    option_screen(s, NULL, false, ID2P(LANG_FILTER_ROLL_OFF));\n'
+                  '                    restore = true;\n'
+                  '                }\n'
+                  '            }\n'
+                  '            break;\n'
+                  '#elif defined(HAVE_QUICKSCREEN)\n'
+                  '            case ACTION_WPS_QUICKSCREEN:\n'
+              ),
+          ])
+          # 34. Match Database and Files root header icons to their Main Menu icons
+          patch_file("apps/tree.c", [
+              (
+                  '            title = tagtree_get_title(&tc);\n'
+                  '            icon = filetype_get_icon(ATTR_DIRECTORY);\n'
+                  ,
+                  '            title = tagtree_get_title(&tc);\n'
+                  '#if defined(XDUOO_X3II)\n'
+                  '            icon = Icon_Audio;\n'
+                  '#else\n'
+                  '            icon = filetype_get_icon(ATTR_DIRECTORY);\n'
+                  '#endif\n'
+              ),
+              (
+                  '                    if (*title == \'\\0\')\n'
+                  '                    {\n'
+                  '                        /* Display "Files" for the root dir */\n'
+                  '                        title = ID2P(LANG_DIR_BROWSER);\n'
+                  '                    }\n'
+                  '                    icon = filetype_get_icon(ATTR_DIRECTORY);\n'
+                  ,
+                  '                    if (*title == \'\\0\')\n'
+                  '                    {\n'
+                  '                        /* Display "Files" for the root dir */\n'
+                  '                        title = ID2P(LANG_DIR_BROWSER);\n'
+                  '#if defined(XDUOO_X3II)\n'
+                  '                        icon = Icon_file_view_menu;\n'
+                  '#else\n'
+                  '                        icon = filetype_get_icon(ATTR_DIRECTORY);\n'
+                  '#endif\n'
+                  '                    }\n'
+                  '                    else\n'
+                  '                    {\n'
+                  '                        icon = filetype_get_icon(ATTR_DIRECTORY);\n'
+                  '                    }\n'
+              ),
+          ])
+          # 35. Distinct accent header bar for ALL Rockbox sub-menu titles (Main Menu has NULL title)
+          patch_file("apps/gui/bitmap/list.c", [
+              (
+                  '#ifdef HAVE_LCD_COLOR\n'
+                  '    if (list->title_color >= 0)\n'
+                  '        linedes.style |= (STYLE_COLORED|list->title_color);\n'
+                  '#endif\n'
+                  '    linedes.scroll = true;\n'
+                  ,
+                  '#if defined(XDUOO_X3II) && defined(HAVE_LCD_COLOR)\n'
+                  '    if (screen == SCREEN_MAIN)\n'
+                  '    {\n'
+                  '        linedes.style = STYLE_COLORBAR | STYLE_COLORED;\n'
+                  '        linedes.line_color = LCD_RGBPACK(0x2D, 0x39, 0x4E);\n'
+                  '        linedes.text_color = (list->title_color >= 0)\n'
+                  '            ? (unsigned)list->title_color\n'
+                  '            : LCD_RGBPACK(0xFF, 0xD8, 0x8A);\n'
+                  '    }\n'
+                  '    else if (list->title_color >= 0)\n'
+                  '        linedes.style |= (STYLE_COLORED|list->title_color);\n'
+                  '#elif defined(HAVE_LCD_COLOR)\n'
+                  '    if (list->title_color >= 0)\n'
+                  '        linedes.style |= (STYLE_COLORED|list->title_color);\n'
+                  '#endif\n'
+                  '    linedes.scroll = true;\n'
+              ),
+              (
+                  '    callback_draw_item(&list_info);\n'
+                  '\n'
+                  '    return true;\n'
+                  ,
+                  '    callback_draw_item(&list_info);\n'
+                  '#if defined(XDUOO_X3II) && defined(HAVE_LCD_COLOR)\n'
+                  '    if (screen == SCREEN_MAIN)\n'
+                  '    {\n'
+                  '        unsigned old_fg = display->get_foreground();\n'
+                  '        display->set_foreground(LCD_RGBPACK(0x52, 0x72, 0x9C));\n'
+                  '        display->hline(0, title_text_vp->width - 1, title_text_vp->height - 1);\n'
+                  '        display->set_foreground(old_fg);\n'
+                  '    }\n'
+                  '#endif\n'
+                  '\n'
+                  '    return true;\n'
+              ),
+          ])
           PYEOF
           echo "=== DIFF VERIFICATION ==="
           git diff --stat
@@ -2783,8 +2887,8 @@ jobs:
           wps_text = """# UAPP-Style Dynamic Theme for xDuoo X3II (240x320)
           %wd
           %Fl(2,18-Adobe-Helvetica-Bold.fnt)
-          %Fl(3,12-Adobe-Helvetica.fnt)
-          %Fl(4,10-Adobe-Helvetica.fnt)
+          %Fl(3,15-Adobe-Helvetica.fnt)
+          %Fl(4,12-Adobe-Helvetica.fnt)
 
           %xl(N,no_aa.bmp,0,0)
           %xl(P,play_pause.bmp,0,0,2)
@@ -2794,57 +2898,57 @@ jobs:
           %xl(H,shuffle.bmp,0,0,2)
           %xl(G,pb_bg.bmp,0,0)
 
-          %V(10,3,100,15,3)
+          %V(10,2,136,18,3)
           %Vf(ECECF2)
-          %al%bl%%%?bc< +|>
+          %al%bl%%%?bc< +|>  %?St(roll_off)<SHP|SLW|SD|SS|NOS>
 
-          %V(110,3,120,15,3)
+          %V(146,2,84,18,3)
           %Vf(ECECF2)
-          %ar%?mh<HOLD  |  >%pv dB
+          %ar%?mh<HOLD | >%pv dB
 
-          %Cl(0,0,168,168,c,c)
-          %V(36,21,168,168,-)
+          %Cl(0,0,162,162,c,c)
+          %V(39,22,162,162,-)
           %?C<%Cd|%xd(N)>
 
-          %V(10,196,220,22,2)
+          %V(10,190,220,25,2)
           %Vf(FFFFFF)
           %s%ac%?it<%it|%fn>
 
-          %V(12,220,216,15,3)
+          %V(12,216,216,17,3)
           %Vf(E2E2EC)
           %s%ac%?id<%id| >
 
-          %V(12,236,216,15,3)
-          %Vf(C8C8D8)
+          %V(12,233,216,17,3)
+          %Vf(B8C4DA)
           %s%ac%?ia<%ia|%?iA<%iA| >>
 
-          %V(12,254,216,10,-)
+          %V(12,252,216,10,-)
           %pb(0,0,216,10,pb_fg.bmp,backdrop,G)
 
-          %V(12,264,80,12,4)
-          %Vf(DCDCE6)
+          %V(12,263,80,15,4)
+          %Vf(B8C4DA)
           %al%pc
 
-          %V(148,264,80,12,4)
-          %Vf(DCDCE6)
+          %V(148,263,80,15,4)
+          %Vf(B8C4DA)
           %ar%pt
 
-          %V(16,277,20,20,-)
+          %V(16,278,20,20,-)
           %?mm<%xd(Ra)|%xd(Rb)|%xd(Rc)|%xd(Rd)|%xd(Re)>
 
-          %V(72,277,20,20,-)
+          %V(72,278,20,20,-)
           %xd(B)
 
-          %V(106,273,28,28,-)
+          %V(106,274,28,28,-)
           %?mp<%xd(Pa)|%xd(Pb)|%xd(Pa)|%xd(Pb)|%xd(Pb)>
 
-          %V(148,277,20,20,-)
+          %V(148,278,20,20,-)
           %xd(F)
 
-          %V(204,277,20,20,-)
+          %V(204,278,20,20,-)
           %?ps<%xd(Hb)|%xd(Ha)>
 
-          %V(8,303,224,13,4)
+          %V(6,302,228,16,4)
           %Vf(CCCCDC)
           %ac%fc  |  %?fk<%fk kHz|>  |  %fb kbps
           """
@@ -2878,7 +2982,7 @@ jobs:
           zip -qr "${{ github.workspace }}/build-xduoox3ii/rockbox.zip" .rockbox
 
       - name: Upload rockbox.zip artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: rockbox-xduoox3ii
           path: build-xduoox3ii/rockbox.zip
