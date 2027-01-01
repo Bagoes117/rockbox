@@ -88,7 +88,17 @@ jobs:
                   f.write(text)
               print(f"OK {path}: {len(replacements)} patch(es) applied.")
 
-          # 1. Keep stock audio buffer memory=8 (safer on 32 MB LPDDR; avoids OOM/freeze on large DB scans)
+          # 1. Audio buffer 8 MB -> 12 MB
+          patch_file("tools/configure", [
+              (
+                  '    modelname="xduoox3ii"\n'
+                  '    target="XDUOO_X3II"\n'
+                  '    memory=8',
+                  '    modelname="xduoox3ii"\n'
+                  '    target="XDUOO_X3II"\n'
+                  '    memory=12',
+              ),
+          ])
 
           # 2. Unlock battery capacity calibration range (stock locked at 2000/2000/0)
           patch_file("firmware/export/config/xduoox3ii.h", [
@@ -2097,6 +2107,27 @@ jobs:
               ),
           ])
 
+          # 23. exFAT sequential read-ahead hint via posix_fadvise() (firmware/target/hosted/filesystem-app.c)
+          patch_file("firmware/target/hosted/filesystem-app.c", [
+              (
+                  "#include <limits.h>\n",
+                  "#include <limits.h>\n"
+                  "#if defined(XDUOO_X3II)\n"
+                  "#include <fcntl.h>\n"
+                  "#endif\n",
+              ),
+              (
+                  "    oflag |= O_CLOEXEC;\n"
+                  "    return os_open(fpath, oflag __OPEN_MODE_ARG);",
+                  "    oflag |= O_CLOEXEC;\n"
+                  "    int fd = os_open(fpath, oflag __OPEN_MODE_ARG);\n"
+                  "#if defined(XDUOO_X3II) && defined(POSIX_FADV_SEQUENTIAL)\n"
+                  "    if (fd >= 0 && (oflag & O_ACCMODE) == O_RDONLY)\n"
+                  "        (void)posix_fadvise(fd, 0, 0, POSIX_FADV_SEQUENTIAL);\n"
+                  "#endif\n"
+                  "    return fd;",
+              ),
+          ])
           # 24-30. Consistent lossless bit depth (%fc | %u-bit | %fk kHz | %fb kbps) for FLAC/WAV/AIFF/WV/DSD
           patch_file("lib/rbcodec/metadata/metadata.h", [
               (
@@ -2198,7 +2229,7 @@ jobs:
                   "                }\n"
               ),
           ])
-          # 31. Database/tagcache clean rewrite: exFAT junk skip, curpath bounds guard, UI-thread keep-awake & live file display
+          # 31. Database/tagcache final: permanent c=5 malloc tempbuf fix, 128-entry prefetch, exFAT junk skip, curpath guard & keep-awake
           patch_file("apps/tagcache.c", [
               (
                   '#ifndef __PCTOOL__\n'
@@ -2212,8 +2243,18 @@ jobs:
                   '#if defined(XDUOO_X3II)\n'
                   '#include "backlight.h"\n'
                   '#include "powermgmt.h"\n'
-                  'static volatile int x3ii_csub = 0;\n'
                   '#endif\n'
+                  '#endif\n'
+              ),
+              (
+                  '/* How much to pre-load entries while committing to prevent seeking. */\n'
+                  '#define IDX_BUF_DEPTH 64\n'
+                  ,
+                  '/* How much to pre-load entries while committing to prevent seeking. */\n'
+                  '#if defined(XDUOO_X3II)\n'
+                  '#define IDX_BUF_DEPTH 128\n'
+                  '#else\n'
+                  '#define IDX_BUF_DEPTH 64\n'
                   '#endif\n'
               ),
               (
@@ -2245,64 +2286,6 @@ jobs:
                   '            continue;\n'
                   '        path_append(&curpath[len-1], PA_SEP_HARD, entry->d_name,\n'
                   '                    sizeof (curpath) - len);\n'
-              ),
-              (
-                  '    static long talked_tick = 0;\n'
-                  '    bool retval = false;\n'
-                  ,
-                  '    static long talked_tick = 0;\n'
-                  '#if defined(XDUOO_X3II)\n'
-                  '    long x3ii_keepalive_tick = 0;\n'
-                  '#endif\n'
-                  '    bool retval = false;\n'
-              ),
-              (
-                  '    while (tagcache_is_modifying())\n'
-                  '    {\n'
-                  '        stat = tagcache_get_stat();\n'
-                  ,
-                  '    while (tagcache_is_modifying())\n'
-                  '    {\n'
-                  '#if defined(XDUOO_X3II)\n'
-                  '        if (x3ii_keepalive_tick == 0 ||\n'
-                  '            TIME_AFTER(current_tick, x3ii_keepalive_tick + 5 * HZ))\n'
-                  '        {\n'
-                  '            x3ii_keepalive_tick = current_tick;\n'
-                  '            backlight_on();\n'
-                  '            reset_poweroff_timer();\n'
-                  '        }\n'
-                  '#endif\n'
-                  '        stat = tagcache_get_stat();\n'
-              ),
-              (
-                  '    tc_stat.ready_state = TC_READYSTATE_COMMITTING;\n'
-                  '\n'
-                  '    while (write_lock)\n'
-                  '        sleep(1);\n'
-                  ,
-                  '    tc_stat.ready_state = TC_READYSTATE_COMMITTING;\n'
-                  '#if defined(XDUOO_X3II) && !defined(__PCTOOL__) && !defined(PLUGIN)\n'
-                  '    x3ii_csub = 1;\n'
-                  '#endif\n'
-                  '\n'
-                  '    while (write_lock)\n'
-                  '        sleep(1);\n'
-                  '#if defined(XDUOO_X3II) && !defined(__PCTOOL__) && !defined(PLUGIN)\n'
-                  '    x3ii_csub = 2;\n'
-                  '#endif\n'
-              ),
-              (
-                  '    /* Fully initialize existing headers (if any) before going further. */\n'
-                  '    bool headers_ok = check_all_headers();\n'
-                  ,
-                  '#if defined(XDUOO_X3II) && !defined(__PCTOOL__) && !defined(PLUGIN)\n'
-                  '    x3ii_csub = 3;\n'
-                  '#endif\n'
-                  '    /* Fully initialize existing headers (if any) before going further. */\n'
-                  '    bool headers_ok = check_all_headers();\n'
-                  '#if defined(XDUOO_X3II) && !defined(__PCTOOL__) && !defined(PLUGIN)\n'
-                  '    x3ii_csub = 4;\n'
-                  '#endif\n'
               ),
               (
                   'static void allocate_tempbuf(void)\n'
@@ -2339,7 +2322,7 @@ jobs:
                   '    if (tempbuf)\n'
                   '        tempbuf_size = size;\n'
                   '#elif defined(XDUOO_X3II) && !defined(PLUGIN)\n'
-                  '    /* Avoid dircache_free_buffer() deadlock & core_alloc_maximum() buflib freeze on X3II */\n'
+                  '    /* Permanent fix: bypass dircache_free_buffer() deadlock & core_alloc_maximum() buflib freeze on X3II */\n'
                   '    static const size_t try_sz[] = { 2*1024*1024, 1*1024*1024, 512*1024 };\n'
                   '    for (size_t k = 0; k < sizeof(try_sz)/sizeof(try_sz[0]); k++)\n'
                   '    {\n'
@@ -2388,12 +2371,8 @@ jobs:
                   '#endif /* HAVE_DIRCACHE */\n'
                   ,
                   '#if defined(XDUOO_X3II) && !defined(__PCTOOL__) && !defined(PLUGIN)\n'
-                  '    x3ii_csub = 5;\n'
                   '    if (tempbuf_size == 0)\n'
-                  '    {\n'
                   '        allocate_tempbuf();\n'
-                  '    }\n'
-                  '    x3ii_csub = 51;\n'
                   '#else\n'
                   '    /* Try to steal every buffer we can :) */\n'
                   '#ifdef HAVE_DIRCACHE\n'
@@ -2430,45 +2409,32 @@ jobs:
                   '#endif /* HAVE_DIRCACHE */\n'
               ),
               (
-                  '    /* Mark DB dirty so it will stay disabled if commit fails. */\n'
-                  '    current_tcmh.dirty = true;\n'
-                  '    update_master_header();\n'
+                  '    static long talked_tick = 0;\n'
+                  '    bool retval = false;\n'
                   ,
-                  '#if defined(XDUOO_X3II) && !defined(__PCTOOL__) && !defined(PLUGIN)\n'
-                  '    x3ii_csub = 6;\n'
+                  '    static long talked_tick = 0;\n'
+                  '#if defined(XDUOO_X3II)\n'
+                  '    long x3ii_keepalive_tick = 0;\n'
                   '#endif\n'
-                  '    /* Mark DB dirty so it will stay disabled if commit fails. */\n'
-                  '    current_tcmh.dirty = true;\n'
-                  '    update_master_header();\n'
-                  '#if defined(XDUOO_X3II) && !defined(__PCTOOL__) && !defined(PLUGIN)\n'
-                  '    x3ii_csub = 7;\n'
-                  '#endif\n'
+                  '    bool retval = false;\n'
               ),
               (
-                  '        else if (!commit_only)\n'
-                  '        {\n'
-                  '            splashf(0, str(LANG_BUILDING_DATABASE),\n'
-                  '                        stat->processed_entries); /* (voiced above) */\n'
-                  '            retval = true;\n'
-                  '        }\n'
+                  '    while (tagcache_is_modifying())\n'
+                  '    {\n'
+                  '        stat = tagcache_get_stat();\n'
                   ,
-                  '        else if (!commit_only)\n'
-                  '        {\n'
+                  '    while (tagcache_is_modifying())\n'
+                  '    {\n'
                   '#if defined(XDUOO_X3II)\n'
-                  '            const char *e = tc_stat.curentry;\n'
-                  '            const char *nm = e ? strrchr(e, \'/\') : NULL;\n'
-                  '            nm = nm ? (nm + 1) : e;\n'
-                  '            splashf(0, "DB %d st=%d c=%d\\n%s",\n'
-                  '                    stat->processed_entries,\n'
-                  '                    (int)tc_stat.ready_state,\n'
-                  '                    (int)x3ii_csub,\n'
-                  '                    nm ? nm : "(commit)");\n'
-                  '#else\n'
-                  '            splashf(0, str(LANG_BUILDING_DATABASE),\n'
-                  '                        stat->processed_entries); /* (voiced above) */\n'
-                  '#endif\n'
-                  '            retval = true;\n'
+                  '        if (x3ii_keepalive_tick == 0 ||\n'
+                  '            TIME_AFTER(current_tick, x3ii_keepalive_tick + 5 * HZ))\n'
+                  '        {\n'
+                  '            x3ii_keepalive_tick = current_tick;\n'
+                  '            backlight_on();\n'
+                  '            reset_poweroff_timer();\n'
                   '        }\n'
+                  '#endif\n'
+                  '        stat = tagcache_get_stat();\n'
               ),
           ])
           # 32. Hide 'Rockbox' title line at top of root menu for cleaner X3II UI
