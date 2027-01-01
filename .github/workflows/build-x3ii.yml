@@ -2212,6 +2212,7 @@ jobs:
                   '#if defined(XDUOO_X3II)\n'
                   '#include "backlight.h"\n'
                   '#include "powermgmt.h"\n'
+                  'static volatile int x3ii_csub = 0;\n'
                   '#endif\n'
                   '#endif\n'
               ),
@@ -2274,6 +2275,59 @@ jobs:
                   '        stat = tagcache_get_stat();\n'
               ),
               (
+                  '    tc_stat.ready_state = TC_READYSTATE_COMMITTING;\n'
+                  '\n'
+                  '    while (write_lock)\n'
+                  '        sleep(1);\n'
+                  ,
+                  '    tc_stat.ready_state = TC_READYSTATE_COMMITTING;\n'
+                  '#if defined(XDUOO_X3II) && !defined(__PCTOOL__)\n'
+                  '    x3ii_csub = 1;\n'
+                  '#endif\n'
+                  '\n'
+                  '    while (write_lock)\n'
+                  '        sleep(1);\n'
+                  '#if defined(XDUOO_X3II) && !defined(__PCTOOL__)\n'
+                  '    x3ii_csub = 2;\n'
+                  '#endif\n'
+              ),
+              (
+                  '    /* Fully initialize existing headers (if any) before going further. */\n'
+                  '    bool headers_ok = check_all_headers();\n'
+                  ,
+                  '#if defined(XDUOO_X3II) && !defined(__PCTOOL__)\n'
+                  '    x3ii_csub = 3;\n'
+                  '#endif\n'
+                  '    /* Fully initialize existing headers (if any) before going further. */\n'
+                  '    bool headers_ok = check_all_headers();\n'
+                  '#if defined(XDUOO_X3II) && !defined(__PCTOOL__)\n'
+                  '    x3ii_csub = 4;\n'
+                  '#endif\n'
+              ),
+              (
+                  '    /* Try to steal every buffer we can :) */\n'
+                  ,
+                  '#if defined(XDUOO_X3II) && !defined(__PCTOOL__)\n'
+                  '    x3ii_csub = 5;\n'
+                  '#endif\n'
+                  '    /* Try to steal every buffer we can :) */\n'
+              ),
+              (
+                  '    /* Mark DB dirty so it will stay disabled if commit fails. */\n'
+                  '    current_tcmh.dirty = true;\n'
+                  '    update_master_header();\n'
+                  ,
+                  '#if defined(XDUOO_X3II) && !defined(__PCTOOL__)\n'
+                  '    x3ii_csub = 6;\n'
+                  '#endif\n'
+                  '    /* Mark DB dirty so it will stay disabled if commit fails. */\n'
+                  '    current_tcmh.dirty = true;\n'
+                  '    update_master_header();\n'
+                  '#if defined(XDUOO_X3II) && !defined(__PCTOOL__)\n'
+                  '    x3ii_csub = 7;\n'
+                  '#endif\n'
+              ),
+              (
                   '        else if (!commit_only)\n'
                   '        {\n'
                   '            splashf(0, str(LANG_BUILDING_DATABASE),\n'
@@ -2287,9 +2341,10 @@ jobs:
                   '            const char *e = tc_stat.curentry;\n'
                   '            const char *nm = e ? strrchr(e, \'/\') : NULL;\n'
                   '            nm = nm ? (nm + 1) : e;\n'
-                  '            splashf(0, "DB %d [st=%d]\\n%s",\n'
+                  '            splashf(0, "DB %d st=%d c=%d\\n%s",\n'
                   '                    stat->processed_entries,\n'
                   '                    (int)tc_stat.ready_state,\n'
+                  '                    (int)x3ii_csub,\n'
                   '                    nm ? nm : "(commit)");\n'
                   '#else\n'
                   '            splashf(0, str(LANG_BUILDING_DATABASE),\n'
