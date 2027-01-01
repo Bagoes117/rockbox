@@ -88,17 +88,7 @@ jobs:
                   f.write(text)
               print(f"OK {path}: {len(replacements)} patch(es) applied.")
 
-          # 1. Audio buffer 8 MB -> 12 MB (revert to 8 if OOM/unstable on 32 MB RAM)
-          patch_file("tools/configure", [
-              (
-                  '    modelname="xduoox3ii"\n'
-                  '    target="XDUOO_X3II"\n'
-                  '    memory=8',
-                  '    modelname="xduoox3ii"\n'
-                  '    target="XDUOO_X3II"\n'
-                  '    memory=12',
-              ),
-          ])
+          # 1. Keep stock audio buffer memory=8 (safer on 32 MB LPDDR; avoids OOM/freeze on large DB scans)
 
           # 2. Unlock battery capacity calibration range (stock locked at 2000/2000/0)
           patch_file("firmware/export/config/xduoox3ii.h", [
@@ -2208,7 +2198,7 @@ jobs:
                   "                }\n"
               ),
           ])
-          # 31. Database/tagcache clean rewrite: exFAT junk skip, curpath bounds guard & UI-thread-only keep-awake
+          # 31. Database/tagcache clean rewrite: exFAT junk skip, curpath bounds guard, UI-thread keep-awake & live file display
           patch_file("apps/tagcache.c", [
               (
                   '#ifndef __PCTOOL__\n'
@@ -2282,6 +2272,31 @@ jobs:
                   '        }\n'
                   '#endif\n'
                   '        stat = tagcache_get_stat();\n'
+              ),
+              (
+                  '        else if (!commit_only)\n'
+                  '        {\n'
+                  '            splashf(0, str(LANG_BUILDING_DATABASE),\n'
+                  '                        stat->processed_entries); /* (voiced above) */\n'
+                  '            retval = true;\n'
+                  '        }\n'
+                  ,
+                  '        else if (!commit_only)\n'
+                  '        {\n'
+                  '#if defined(XDUOO_X3II)\n'
+                  '            const char *e = tc_stat.curentry;\n'
+                  '            const char *nm = e ? strrchr(e, \'/\') : NULL;\n'
+                  '            nm = nm ? (nm + 1) : e;\n'
+                  '            splashf(0, "DB %d [st=%d]\\n%s",\n'
+                  '                    stat->processed_entries,\n'
+                  '                    (int)tc_stat.ready_state,\n'
+                  '                    nm ? nm : "(commit)");\n'
+                  '#else\n'
+                  '            splashf(0, str(LANG_BUILDING_DATABASE),\n'
+                  '                        stat->processed_entries); /* (voiced above) */\n'
+                  '#endif\n'
+                  '            retval = true;\n'
+                  '        }\n'
               ),
           ])
           # 32. Hide 'Rockbox' title line at top of root menu for cleaner X3II UI
