@@ -2758,7 +2758,7 @@ jobs:
             unzip -q /tmp/rockbox-fonts.zip -d /tmp/rbfonts
           fi
           cd /tmp/rbfonts
-          zip -qr "${{ github.workspace }}/build-xduoox3ii/rockbox.zip" .rockbox/fonts
+          zip -qr "${GITHUB_WORKSPACE}/build-xduoox3ii/rockbox.zip" .rockbox/fonts
 
           python3 - << 'PYEOF'
           import os, shutil
@@ -3317,7 +3317,7 @@ jobs:
               bf.write("\n".join(backup_lines))
           PYEOF
           cd /tmp/uapp_dyn
-          zip -qr "${{ github.workspace }}/build-xduoox3ii/rockbox.zip" .rockbox
+          zip -qr "${GITHUB_WORKSPACE}/build-xduoox3ii/rockbox.zip" .rockbox
 
       - name: Upload rockbox.zip artifact
         uses: actions/upload-artifact@v6
