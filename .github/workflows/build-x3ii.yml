@@ -2761,6 +2761,64 @@ jobs:
                   '}\n'
               ),
           ])
+          # 38. Bedtime Fade (Smart Sleep Timer): gently fade volume down during last 60s on UI thread
+          patch_file("apps/gui/skin_engine/skin_render.c", [
+              (
+                  '#include "settings.h"\n'
+                  ,
+                  '#include "settings.h"\n'
+                  '#if defined(XDUOO_X3II)\n'
+                  '#include "powermgmt.h"\n'
+                  '#include "sound.h"\n'
+                  '#endif\n'
+              ),
+              (
+                  "    /* Framebuffer is likely dirty */\n"
+                  ,
+                  "#if defined(XDUOO_X3II)\n"
+                  "    if (get_current_activity() == ACTIVITY_WPS)\n"
+                  "    {\n"
+                  "        static bool bf_active = false;\n"
+                  "        static int bf_orig_vol = 0;\n"
+                  "        static int bf_last_step = -1;\n"
+                  "        int st_sec = get_sleep_timer();\n"
+                  "        if (st_sec > 0 && st_sec <= 60)\n"
+                  "        {\n"
+                  "            if (!bf_active)\n"
+                  "            {\n"
+                  "                bf_active = true;\n"
+                  "                bf_orig_vol = global_settings.volume;\n"
+                  "                bf_last_step = -1;\n"
+                  "            }\n"
+                  "            int step = (60 - st_sec) / 10;\n"
+                  "            if (step != bf_last_step)\n"
+                  "            {\n"
+                  "                bf_last_step = step;\n"
+                  "                int min_v = sound_min(SOUND_VOLUME);\n"
+                  "                int target_v = bf_orig_vol - (step + 1);\n"
+                  "                if (target_v < min_v) target_v = min_v;\n"
+                  "                if (target_v < global_settings.volume)\n"
+                  "                {\n"
+                  "                    global_settings.volume = target_v;\n"
+                  "                    sound_set_volume(target_v);\n"
+                  "                }\n"
+                  "            }\n"
+                  "        }\n"
+                  "        else if (bf_active)\n"
+                  "        {\n"
+                  "            if (st_sec == 0)\n"
+                  "            {\n"
+                  "                global_settings.volume = bf_orig_vol;\n"
+                  "                sound_set_volume(bf_orig_vol);\n"
+                  "            }\n"
+                  "            bf_active = false;\n"
+                  "            bf_last_step = -1;\n"
+                  "        }\n"
+                  "    }\n"
+                  "#endif\n"
+                  "    /* Framebuffer is likely dirty */\n"
+              ),
+          ])
           PYEOF
           echo "=== DIFF VERIFICATION ==="
           git diff --stat
@@ -3235,12 +3293,38 @@ jobs:
                   ("eq band 8 cutoff", "8000"), ("eq band 8 q", "10"), ("eq band 8 gain", "25"),
                   ("eq band 9 cutoff", "16000"), ("eq band 9 q", "7"), ("eq band 9 gain", "20"),
               ],
+              "uapp_fletcher_munson.cfg": [
+                  ("eq band 0 cutoff", "32"), ("eq band 0 q", "7"), ("eq band 0 gain", "35"),
+                  ("eq band 1 cutoff", "64"), ("eq band 1 q", "10"), ("eq band 1 gain", "30"),
+                  ("eq band 2 cutoff", "125"), ("eq band 2 q", "10"), ("eq band 2 gain", "15"),
+                  ("eq band 3 cutoff", "250"), ("eq band 3 q", "10"), ("eq band 3 gain", "5"),
+                  ("eq band 4 cutoff", "500"), ("eq band 4 q", "10"), ("eq band 4 gain", "0"),
+                  ("eq band 5 cutoff", "1000"), ("eq band 5 q", "10"), ("eq band 5 gain", "0"),
+                  ("eq band 6 cutoff", "2000"), ("eq band 6 q", "10"), ("eq band 6 gain", "5"),
+                  ("eq band 7 cutoff", "4000"), ("eq band 7 q", "10"), ("eq band 7 gain", "15"),
+                  ("eq band 8 cutoff", "8000"), ("eq band 8 q", "10"), ("eq band 8 gain", "25"),
+                  ("eq band 9 cutoff", "16000"), ("eq band 9 q", "7"), ("eq band 9 gain", "25"),
+              ],
+              "uapp_tube_warm.cfg": [
+                  ("eq band 0 cutoff", "32"), ("eq band 0 q", "7"), ("eq band 0 gain", "15"),
+                  ("eq band 1 cutoff", "64"), ("eq band 1 q", "10"), ("eq band 1 gain", "25"),
+                  ("eq band 2 cutoff", "125"), ("eq band 2 q", "10"), ("eq band 2 gain", "20"),
+                  ("eq band 3 cutoff", "250"), ("eq band 3 q", "10"), ("eq band 3 gain", "15"),
+                  ("eq band 4 cutoff", "500"), ("eq band 4 q", "10"), ("eq band 4 gain", "10"),
+                  ("eq band 5 cutoff", "1000"), ("eq band 5 q", "10"), ("eq band 5 gain", "5"),
+                  ("eq band 6 cutoff", "2000"), ("eq band 6 q", "10"), ("eq band 6 gain", "0"),
+                  ("eq band 7 cutoff", "4000"), ("eq band 7 q", "10"), ("eq band 7 gain", "-10"),
+                  ("eq band 8 cutoff", "8000"), ("eq band 8 q", "10"), ("eq band 8 gain", "-15"),
+                  ("eq band 9 cutoff", "16000"), ("eq band 9 q", "7"), ("eq band 9 gain", "-20"),
+              ],
           }
           eq_precuts = {
               "uapp_flat.cfg": "0",
               "uapp_warm.cfg": "25",
               "uapp_vocal.cfg": "25",
               "uapp_vshape.cfg": "30",
+              "uapp_fletcher_munson.cfg": "35",
+              "uapp_tube_warm.cfg": "25",
           }
           for eq_name, eq_rows in eq_presets.items():
               with open(os.path.join(EQS, eq_name), "w", encoding="utf-8") as ef:
@@ -3252,12 +3336,14 @@ jobs:
           # Item #12 & #19: Native Database custom menus (Most Played, Forgotten Gems, Never Played, Hi-Res)
           tagnavi_lines = [
               "#! rockbox/tagbrowser/2.0",
-              '%menu_start "x3ii_smart" "Smart Lists"',
+              '%menu_start "custom" "Smart Lists"',
               '"Most Played" -> title = "fmt_mostplayed" ? playcount > "0"',
               '"Forgotten Gems" -> title = "fmt_forgotten" ? playcount > "0"',
               '"Recently Played" -> title = "fmt_lastplayed" ? playcount > "0"',
               '"Never Played" -> title = "fmt_title" ? playcount == "0"',
               '"Hi-Res Lossless" -> title = "fmt_title" ? bitrate > "1000"',
+              '"DJ Flow (High Energy)" -> title = "fmt_score" ? bitrate > "250" & playcount > "0"',
+              '"Chill Flow (Acoustic/Jazz)" -> title = "fmt_title" ? genre ~ "Jazz" | genre ~ "Acoustic" | genre ~ "Ambient" | genre ~ "Classical"',
               "",
           ]
           with open(os.path.join(WORK, ".rockbox", "tagnavi_custom.config"), "w", encoding="utf-8") as tf:
@@ -3349,6 +3435,138 @@ jobs:
           ]
           with open(os.path.join(TOOLS, "backup_x3ii_db.py"), "w", encoding="utf-8") as bf:
               bf.write("\n".join(backup_lines))
+
+          # Items #14 (USB DAC Cockpit), #15 (Telemetry HUD), #18 (Battery Oracle): alternate native WPS
+          cockpit_wps = [
+              "# X3II Cockpit / Telemetry HUD / Battery Oracle WPS (240x320)",
+              "%wd",
+              "%Fl(2,18-Adobe-Helvetica-Bold.fnt)",
+              "%Fl(3,15-Adobe-Helvetica.fnt)",
+              "%Fl(4,12-Adobe-Helvetica.fnt)",
+              "%V(8,4,224,18,3)",
+              "%Vf(FFD88A)",
+              "%alX3II COCKPIT%ar%?bc<USB / CHG|STANDALONE>",
+              "%V(8,26,224,16,4)",
+              "%Vf(B8C4DA)",
+              "%alBAT %bl%% (%bv V)%arEST %bt",
+              "%V(8,44,224,16,4)",
+              "%Vf(8EC8FF)",
+              "%alDAC %?St(roll_off)<SHP|SLW|SD|SS|NOS>%?St(eq enabled)<|%?St(crossfeed)<  [BP]|>>%arVOL %pv dB",
+              "%V(8,66,224,24,2)",
+              "%Vf(FFFFFF)",
+              "%s%ac%?it<%it|%fn>",
+              "%V(8,92,224,17,3)",
+              "%Vf(E2E2EC)",
+              "%s%ac%?ia<%ia|%?iA<%iA| >>",
+              "%V(8,116,224,16,4)",
+              "%Vf(CCCCDC)",
+              "%ac%fc | %?fk<%fk kHz|> | %fb kbps",
+              "%V(12,140,216,10,-)",
+              "%pb(0,0,216,10)",
+              "%V(12,154,216,16,4)",
+              "%Vf(B8C4DA)",
+              "%al%pc / %pt%ar-%pr",
+              "%V(12,178,216,18,3)",
+              "%Vf(8EC8FF)",
+              "%acL %pL  |  R %pR",
+              "%V(12,208,216,18,3)",
+              "%Vf(FFFFFF)",
+              "%ac%?mp<STOP|PLAY|PAUSE|FF|REW>   TRK %pp / %pe",
+              "%V(12,238,216,16,4)",
+              "%Vf(B8C4DA)",
+              "%acRPT:%?mm<OFF|ALL|ONE|SHU|A-B>  SHF:%?ps<ON|OFF>  HLD:%?mh<ON|OFF>",
+              "%V(12,262,216,16,4)",
+              "%Vf(FFD88A)",
+              "%acNEXT: %?Fn<%Fn|-> ",
+              "",
+          ]
+          with open(os.path.join(WPS, "uapp_x3ii_cockpit.wps"), "w", encoding="utf-8") as cf:
+              cf.write("\n".join(cockpit_wps))
+
+          # Item #16: Fake Lossless / Upsample Checker (PC companion tool using ffmpeg)
+          fake_lines = [
+              "#!/usr/bin/env python3",
+              '"""Check FLAC/WAV files for likely MP3 upsample / frequency cutoff using ffmpeg."""',
+              "import shutil, subprocess, sys, os",
+              "def check_file(path):",
+              '    if not shutil.which("ffmpeg"):',
+              '        print("ERROR: ffmpeg not found in PATH.")',
+              "        return",
+              '    cmd = ["ffmpeg", "-i", path, "-t", "30", "-af", "highpass=f=16000,volumedetect", "-f", "null", "-"]',
+              "    res = subprocess.run(cmd, stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)",
+              '    mean_db = -99.0',
+              "    for line in res.stderr.splitlines():",
+              '        if "mean_volume:" in line:',
+              '            try: mean_db = float(line.split("mean_volume:")[1].split("dB")[0].strip())',
+              "            except ValueError: pass",
+              '    if mean_db > -55.0: tag = "TRUE HI-FREQ CONTENT"',
+              '    elif mean_db > -72.0: tag = "BORDERLINE / CD-LIKE"',
+              '    else: tag = "LIKELY UPSAMPLE / LOW-CUT"',
+              '    print(f"{tag:24s} ({mean_db:6.1f} dB >16kHz)  {os.path.basename(path)}")',
+              'if __name__ == "__main__":',
+              "    if len(sys.argv) < 2:",
+              '        print("Usage: python check_fake_lossless.py <file_or_folder>")',
+              "        sys.exit(1)",
+              "    target = sys.argv[1]",
+              "    if os.path.isdir(target):",
+              "        for r, _, files in os.walk(target):",
+              "            for fn in sorted(files):",
+              '                if fn.lower().endswith((".flac", ".wav", ".wv", ".ape")):',
+              "                    check_file(os.path.join(r, fn))",
+              "    else:",
+              "        check_file(target)",
+              "",
+          ]
+          with open(os.path.join(TOOLS, "check_fake_lossless.py"), "w", encoding="utf-8") as ff:
+              ff.write("\n".join(fake_lines))
+
+          # Item #17: Generative Soundscape WAV synth (0 external dependencies, pure Python stdlib)
+          synth_lines = [
+              "#!/usr/bin/env python3",
+              '"""Synthesize loopable ambient WAVs (pink_noise, brown_noise, rain) using Python stdlib."""',
+              "import math, os, random, struct, sys, wave",
+              "SR = 44100",
+              "def write_wav(out_path, seconds, mode):",
+              "    n = int(SR * seconds)",
+              "    b0 = b1 = b2 = b3 = b4 = b5 = b6 = 0.0",
+              "    last = 0.0",
+              '    with wave.open(out_path, "wb") as wf:',
+              "        wf.setnchannels(2); wf.setsampwidth(2); wf.setframerate(SR)",
+              "        buf = bytearray()",
+              "        for i in range(n):",
+              "            w = random.uniform(-1.0, 1.0)",
+              '            if mode == "brown":',
+              "                last = (last + 0.02 * w) / 1.02",
+              "                s = max(-1.0, min(1.0, last * 3.2))",
+              '            elif mode == "rain":',
+              "                b0 = 0.997 * b0 + w * 0.029",
+              "                drop = random.uniform(-0.25, 0.25) if random.random() < 0.002 else 0.0",
+              "                s = max(-1.0, min(1.0, (b0 * 1.4 + w * 0.06 + drop) * 0.7))",
+              "            else:  # pink",
+              "                b0 = 0.99886 * b0 + w * 0.0555179",
+              "                b1 = 0.99332 * b1 + w * 0.0750759",
+              "                b2 = 0.96900 * b2 + w * 0.1538520",
+              "                b3 = 0.86650 * b3 + w * 0.3104856",
+              "                b4 = 0.55000 * b4 + w * 0.5329522",
+              "                b5 = -0.7616 * b5 - w * 0.0168980",
+              "                s = max(-1.0, min(1.0, (b0+b1+b2+b3+b4+b5+b6+w*0.5362) * 0.09))",
+              "                b6 = w * 0.115926",
+              "            val = int(s * 24000)",
+              '            buf += struct.pack("<hh", val, val)',
+              "            if len(buf) >= 16384:",
+              "                wf.writeframes(buf); buf.clear()",
+              "        if buf: wf.writeframes(buf)",
+              '    print("Generated:", out_path)',
+              'if __name__ == "__main__":',
+              '    out_dir = sys.argv[1] if len(sys.argv) > 1 else "soundscapes"',
+              "    secs = int(sys.argv[2]) if len(sys.argv) > 2 else 60",
+              "    os.makedirs(out_dir, exist_ok=True)",
+              '    for m in ("pink", "brown", "rain"):',
+              '        write_wav(os.path.join(out_dir, f"{m}_noise.wav"), secs, m)',
+              "",
+          ]
+          with open(os.path.join(TOOLS, "gen_soundscape.py"), "w", encoding="utf-8") as sf:
+              sf.write("\n".join(synth_lines))
           PYEOF
           cd /tmp/uapp_dyn
           zip -qr "${GITHUB_WORKSPACE}/build-xduoox3ii/rockbox.zip" .rockbox
