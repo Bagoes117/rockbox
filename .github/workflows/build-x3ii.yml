@@ -219,6 +219,13 @@ jobs:
           # 8. Accurate battery reader: HZ/2 cache, glitch reject, charge-flip flush & 8-sample trimmed mean (power-linux.c)
           patch_file("firmware/target/hosted/power-linux.c", [
               (
+                  "#include \"tick.h\"\n",
+                  "#include \"tick.h\"\n"
+                  "#if defined(XDUOO_X3II)\n"
+                  "#include \"backlight.h\"\n"
+                  "#endif\n",
+              ),
+              (
                   "#if (CONFIG_BATTERY_MEASURE & VOLTAGE_MEASURE)\n"
                   "int _battery_voltage(void)\n"
                   "{\n"
@@ -248,7 +255,8 @@ jobs:
                   "        v_last_tick = 0;\n"
                   "    }\n"
                   "\n"
-                  "    if (last_good > 0 && (current_tick - v_last_tick) < HZ/2)\n"
+                  "    long v_ttl = is_backlight_on(true) ? (HZ/2) : (HZ*2);\n"
+                  "    if (last_good > 0 && (current_tick - v_last_tick) < v_ttl)\n"
                   "        return last_good;\n"
                   "    v_last_tick = current_tick;\n"
                   "\n"
@@ -411,6 +419,17 @@ jobs:
                   "void x3ii_set_curr_vp_y(int vp_y)\n"
                   "{\n"
                   "    x3ii_curr_vp_y = vp_y;\n"
+                  "}\n"
+                  "\n"
+                  "bool x3ii_get_ui_accent(unsigned char *r, unsigned char *g, unsigned char *b)\n"
+                  "{\n"
+                  "    if (!aa_bg_last_bmp || !audio_status())\n"
+                  "        return false;\n"
+                  "    /* Darken dominant album art hue for crisp sub-menu header readability */\n"
+                  "    *r = (unsigned char)x3ii_clamp(((int)aa_top_rgb[0] * 3) / 4 + 10, 26, 78);\n"
+                  "    *g = (unsigned char)x3ii_clamp(((int)aa_top_rgb[1] * 3) / 4 + 10, 30, 82);\n"
+                  "    *b = (unsigned char)x3ii_clamp(((int)aa_top_rgb[2] * 3) / 4 + 14, 38, 96);\n"
+                  "    return true;\n"
                   "}\n"
                   "\n"
                   "static int x3ii_clamp(int v, int lo, int hi)\n"
@@ -1871,12 +1890,18 @@ jobs:
                   '        return;\n'
                   '    bool use_sm = soft_mute_wrap && !muted && alsa_has_control("AK4490 Soft Mute");\n'
                   '    if (use_sm)\n'
+                  '    {\n'
                   '        alsa_controls_set_bool("AK4490 Soft Mute", true);\n'
+                  '        sleep(HZ/100);\n'
+                  '    }\n'
                   '    long int value_hw = value;\n'
                   '    alsa_controls_set_ints("AK4490 Digital Filter", 1, &value_hw);\n'
                   '    last_filter_hw = value;\n'
                   '    if (use_sm)\n'
+                  '    {\n'
+                  '        sleep(HZ/100);\n'
                   '        alsa_controls_set_bool("AK4490 Soft Mute", false);\n'
+                  '    }\n'
                   '#else\n'
                   '    (void)value;\n'
                   '    (void)soft_mute_wrap;\n'
@@ -2608,10 +2633,16 @@ jobs:
                   '    linedes.scroll = true;\n'
                   ,
                   '#if defined(XDUOO_X3II) && defined(HAVE_LCD_COLOR)\n'
+                  '    unsigned char _ar = 0x2D, _ag = 0x39, _ab = 0x4E;\n'
+                  '    bool _has_acc = false;\n'
+                  '#ifdef HAVE_ALBUMART\n'
+                  '    extern bool x3ii_get_ui_accent(unsigned char *r, unsigned char *g, unsigned char *b);\n'
+                  '    _has_acc = x3ii_get_ui_accent(&_ar, &_ag, &_ab);\n'
+                  '#endif\n'
                   '    if (screen == SCREEN_MAIN)\n'
                   '    {\n'
                   '        linedes.style = STYLE_COLORBAR | STYLE_COLORED;\n'
-                  '        linedes.line_color = LCD_RGBPACK(0x2D, 0x39, 0x4E);\n'
+                  '        linedes.line_color = LCD_RGBPACK(_ar, _ag, _ab);\n'
                   '        linedes.text_color = (list->title_color >= 0)\n'
                   '            ? (unsigned)list->title_color\n'
                   '            : LCD_RGBPACK(0xFF, 0xD8, 0x8A);\n'
@@ -2634,13 +2665,66 @@ jobs:
                   '    if (screen == SCREEN_MAIN)\n'
                   '    {\n'
                   '        unsigned old_fg = display->get_foreground();\n'
-                  '        display->set_foreground(LCD_RGBPACK(0x52, 0x72, 0x9C));\n'
+                  '        unsigned _div_c = _has_acc\n'
+                  '            ? LCD_RGBPACK(_ar + 32 > 255 ? 255 : _ar + 32,\n'
+                  '                          _ag + 38 > 255 ? 255 : _ag + 38,\n'
+                  '                          _ab + 46 > 255 ? 255 : _ab + 46)\n'
+                  '            : LCD_RGBPACK(0x52, 0x72, 0x9C);\n'
+                  '        display->set_foreground(_div_c);\n'
                   '        display->hline(0, title_text_vp->width - 1, title_text_vp->height - 1);\n'
                   '        display->set_foreground(old_fg);\n'
                   '    }\n'
                   '#endif\n'
                   '\n'
                   '    return true;\n'
+              ),
+          ])
+          # 37. Smart Resume: rewind 2.5s when resuming after a pause > 10 minutes
+          patch_file("apps/playback.c", [
+              (
+                  '/* Pause playback if playing */\n'
+                  'void audio_pause(void)\n'
+                  '{\n'
+                  '    LOGFQUEUE("audio >| audio Q_AUDIO_PAUSE");\n'
+                  '    audio_queue_send(Q_AUDIO_PAUSE, true);\n'
+                  '}\n'
+                  ,
+                  '#if defined(XDUOO_X3II)\n'
+                  'static long x3ii_paused_at_tick = 0;\n'
+                  '#endif\n'
+                  '/* Pause playback if playing */\n'
+                  'void audio_pause(void)\n'
+                  '{\n'
+                  '#if defined(XDUOO_X3II)\n'
+                  '    x3ii_paused_at_tick = current_tick;\n'
+                  '#endif\n'
+                  '    LOGFQUEUE("audio >| audio Q_AUDIO_PAUSE");\n'
+                  '    audio_queue_send(Q_AUDIO_PAUSE, true);\n'
+                  '}\n'
+              ),
+              (
+                  '/* Resume playback if paused */\n'
+                  'void audio_resume(void)\n'
+                  '{\n'
+                  '    LOGFQUEUE("audio >| audio Q_AUDIO_PAUSE resume");\n'
+                  '    audio_queue_send(Q_AUDIO_PAUSE, false);\n'
+                  '}\n'
+                  ,
+                  '/* Resume playback if paused */\n'
+                  'void audio_resume(void)\n'
+                  '{\n'
+                  '#if defined(XDUOO_X3II)\n'
+                  '    if (x3ii_paused_at_tick != 0 && TIME_AFTER(current_tick, x3ii_paused_at_tick + 10 * 60 * HZ))\n'
+                  '    {\n'
+                  '        struct mp3entry *id3 = audio_current_track();\n'
+                  '        if (id3 && id3->elapsed > 3000)\n'
+                  '            audio_ff_rewind(-2500);\n'
+                  '    }\n'
+                  '    x3ii_paused_at_tick = 0;\n'
+                  '#endif\n'
+                  '    LOGFQUEUE("audio >| audio Q_AUDIO_PAUSE resume");\n'
+                  '    audio_queue_send(Q_AUDIO_PAUSE, false);\n'
+                  '}\n'
               ),
           ])
           PYEOF
@@ -2988,7 +3072,7 @@ jobs:
 
           %V(10,2,136,18,3)
           %Vf(ECECF2)
-          %al%bl%%%?bc< +|>  %?St(roll_off)<SHP|SLW|SD|SS|NOS>
+          %al%bl%%%?bc< +|>  %?St(roll_off)<SHP|SLW|SD|SS|NOS>%?St(eq enabled)<|%?St(crossfeed)<  BP|>>
 
           %V(146,2,84,18,3)
           %Vf(ECECF2)
@@ -3118,11 +3202,119 @@ jobs:
                   ("eq band 9 cutoff", "16000"), ("eq band 9 q", "7"), ("eq band 9 gain", "20"),
               ],
           }
+          eq_precuts = {
+              "uapp_flat.cfg": "0",
+              "uapp_warm.cfg": "25",
+              "uapp_vocal.cfg": "25",
+              "uapp_vshape.cfg": "30",
+          }
           for eq_name, eq_rows in eq_presets.items():
               with open(os.path.join(EQS, eq_name), "w", encoding="utf-8") as ef:
                   ef.write("eq enabled: on\n")
+                  ef.write(f"eq precut: {eq_precuts.get(eq_name, '0')}\n")
                   for k, v in eq_rows:
                       ef.write(f"{k}: {v}\n")
+
+          # Item #12 & #19: Native Database custom menus (Most Played, Forgotten Gems, Never Played, Hi-Res)
+          tagnavi_lines = [
+              "#! rockbox/tagbrowser/2.0",
+              '%menu_start "x3ii_smart" "Smart Lists"',
+              '"Most Played" -> title = "fmt_mostplayed" ? playcount > "0"',
+              '"Forgotten Gems" -> title = "fmt_forgotten" ? playcount > "0"',
+              '"Recently Played" -> title = "fmt_lastplayed" ? playcount > "0"',
+              '"Never Played" -> title = "fmt_title" ? playcount == "0"',
+              '"Hi-Res Lossless" -> title = "fmt_title" ? bitrate > "1000"',
+              "",
+          ]
+          with open(os.path.join(WORK, ".rockbox", "tagnavi_custom.config"), "w", encoding="utf-8") as tf:
+              tf.write("\n".join(tagnavi_lines))
+
+          # Item #13 & #19: PC companion tools inside .rockbox/tools/
+          TOOLS = os.path.join(WORK, ".rockbox", "tools")
+          os.makedirs(TOOLS, exist_ok=True)
+          autoeq_lines = [
+              "#!/usr/bin/env python3",
+              '"""Convert AutoEq / squig.link ParametricEQ.txt into Rockbox 10-band .cfg with auto precut."""',
+              "import re, sys, os",
+              "BANDS = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]",
+              "def parse_autoeq(path):",
+              "    preamp, filters = 0.0, []",
+              '    with open(path, encoding="utf-8") as f:',
+              "        for line in f:",
+              '            m = re.match(r"Preamp:\\s*(-?[\\d.]+)\\s*dB", line, re.I)',
+              "            if m: preamp = float(m.group(1))",
+              '            m = re.match(r"Filter\\s+\\d+:\\s+ON\\s+\\w+\\s+Fc\\s+([\\d.]+)\\s*Hz\\s+Gain\\s+(-?[\\d.]+)\\s*dB\\s+Q\\s+([\\d.]+)", line, re.I)',
+              "            if m: filters.append((float(m.group(1)), float(m.group(2)), float(m.group(3))))",
+              "    return preamp, filters",
+              "def convert(in_txt, out_cfg):",
+              "    preamp, filters = parse_autoeq(in_txt)",
+              "    gains = [0.0] * len(BANDS)",
+              "    qs = [7 if i in (0, 9) else 10 for i in range(len(BANDS))]",
+              "    for fc, g, q in filters:",
+              "        idx = min(range(len(BANDS)), key=lambda i: abs(BANDS[i] - fc))",
+              "        gains[idx] += g",
+              "        qs[idx] = max(5, min(64, int(round(q * 10))))",
+              "    max_boost = max([0.0] + gains)",
+              "    precut = max(int(round(max_boost * 10)), int(round(abs(min(0.0, preamp)) * 10)))",
+              '    with open(out_cfg, "w", encoding="utf-8") as f:',
+              '        f.write("eq enabled: on\\n")',
+              '        f.write(f"eq precut: {min(240, precut)}\\n")',
+              "        for i, fc in enumerate(BANDS):",
+              '            f.write(f"eq band {i} cutoff: {fc}\\n")',
+              '            f.write(f"eq band {i} q: {qs[i]}\\n")',
+              '            f.write(f"eq band {i} gain: {max(-240, min(240, int(round(gains[i] * 10))))}\\n")',
+              '    print(f"Wrote {out_cfg} (precut=-{precut/10:.1f} dB)")',
+              'if __name__ == "__main__":',
+              "    if len(sys.argv) < 2:",
+              '        print("Usage: python autoeq_to_rockbox.py IEM.txt [output.cfg]")',
+              "        sys.exit(1)",
+              "    src = sys.argv[1]",
+              '    dst = sys.argv[2] if len(sys.argv) > 2 else os.path.splitext(src)[0] + ".cfg"',
+              "    convert(src, dst)",
+              "",
+          ]
+          with open(os.path.join(TOOLS, "autoeq_to_rockbox.py"), "w", encoding="utf-8") as af:
+              af.write("\n".join(autoeq_lines))
+
+          backup_lines = [
+              "#!/usr/bin/env python3",
+              '"""Backup or restore Rockbox database, config.cfg, and EQ presets from SD card."""',
+              "import os, shutil, sys, datetime",
+              'ITEMS = ["config.cfg", "eqs", "tagnavi_custom.config"]',
+              "def backup(sd_root, dst_dir):",
+              '    rb = os.path.join(sd_root, ".rockbox")',
+              "    os.makedirs(dst_dir, exist_ok=True)",
+              "    for name in os.listdir(rb):",
+              '        if (name.startswith("database_") and name.endswith(".tcd")) or name in ITEMS:',
+              "            s, d = os.path.join(rb, name), os.path.join(dst_dir, name)",
+              "            if os.path.isdir(s):",
+              "                shutil.copytree(s, d, dirs_exist_ok=True)",
+              "            else:",
+              "                shutil.copy2(s, d)",
+              '            print("Backed up:", name)',
+              "def restore(src_dir, sd_root):",
+              '    rb = os.path.join(sd_root, ".rockbox")',
+              "    for name in os.listdir(src_dir):",
+              "        s, d = os.path.join(src_dir, name), os.path.join(rb, name)",
+              "        if os.path.isdir(s):",
+              "            shutil.copytree(s, d, dirs_exist_ok=True)",
+              "        else:",
+              "            shutil.copy2(s, d)",
+              '        print("Restored:", name)',
+              'if __name__ == "__main__":',
+              '    if len(sys.argv) < 3 or sys.argv[1] not in ("backup", "restore"):',
+              '        print("Usage: python backup_x3ii_db.py backup <SD_ROOT> [BACKUP_DIR]")',
+              '        print("       python backup_x3ii_db.py restore <BACKUP_DIR> <SD_ROOT>")',
+              "        sys.exit(1)",
+              '    if sys.argv[1] == "backup":',
+              '        out = sys.argv[3] if len(sys.argv) > 3 else f"x3ii_backup_{datetime.date.today()}"',
+              "        backup(sys.argv[2], out)",
+              "    else:",
+              "        restore(sys.argv[2], sys.argv[3])",
+              "",
+          ]
+          with open(os.path.join(TOOLS, "backup_x3ii_db.py"), "w", encoding="utf-8") as bf:
+              bf.write("\n".join(backup_lines))
           PYEOF
           cd /tmp/uapp_dyn
           zip -qr "${{ github.workspace }}/build-xduoox3ii/rockbox.zip" .rockbox
