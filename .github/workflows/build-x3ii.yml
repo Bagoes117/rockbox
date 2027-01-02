@@ -408,6 +408,8 @@ jobs:
                   "static unsigned char aa_start_bot[3] = { 24, 26, 34 };\n"
                   "static unsigned char aa_target_top[3] = { 48, 52, 62 };\n"
                   "static unsigned char aa_target_bot[3] = { 24, 26, 34 };\n"
+                  "static unsigned char ui_accent_rgb[3] = { 0, 0, 0 };\n"
+                  "static bool ui_accent_valid = false;\n"
                   "static bool aa_fading = false;\n"
                   "static long aa_fade_start = 0;\n"
                   "static bool aa_lut_valid = false;\n"
@@ -432,15 +434,11 @@ jobs:
                   "\n"
                   "bool x3ii_get_ui_accent(unsigned char *r, unsigned char *g, unsigned char *b)\n"
                   "{\n"
-                  "    if (!audio_status())\n"
+                  "    if (!audio_status() || !ui_accent_valid)\n"
                   "        return false;\n"
-                  "    int tr = aa_target_top[0], tg = aa_target_top[1], tb = aa_target_top[2];\n"
-                  "    if (tr == 48 && tg == 52 && tb == 62)\n"
-                  "        return false;\n"
-                  "    /* Boost darkened aa_target_top (52%) so album art hue is vividly visible across UI */\n"
-                  "    *r = (unsigned char)x3ii_clamp((tr * 14) / 10, 24, 152);\n"
-                  "    *g = (unsigned char)x3ii_clamp((tg * 14) / 10, 24, 152);\n"
-                  "    *b = (unsigned char)x3ii_clamp((tb * 14) / 10, 28, 162);\n"
+                  "    *r = ui_accent_rgb[0];\n"
+                  "    *g = ui_accent_rgb[1];\n"
+                  "    *b = ui_accent_rgb[2];\n"
                   "    return true;\n"
                   "}\n"
                   "\n"
@@ -566,6 +564,14 @@ jobs:
                   "    nb[0] = (unsigned char)x3ii_clamp((int)(avg_r * 26 / 100), 14, 72);\n"
                   "    nb[1] = (unsigned char)x3ii_clamp((int)(avg_g * 26 / 100), 15, 72);\n"
                   "    nb[2] = (unsigned char)x3ii_clamp((int)(avg_b * 26 / 100), 18, 78);\n"
+                  "    /* Store dedicated UI accent immune to .sbs hid < 0 resets */\n"
+                  "    int ar = (int)(avg_r * 65 / 100);\n"
+                  "    int ag = (int)(avg_g * 65 / 100);\n"
+                  "    int ab = (int)(avg_b * 65 / 100);\n"
+                  "    ui_accent_rgb[0] = (unsigned char)x3ii_clamp(ar, 28, 165);\n"
+                  "    ui_accent_rgb[1] = (unsigned char)x3ii_clamp(ag, 28, 155);\n"
+                  "    ui_accent_rgb[2] = (unsigned char)x3ii_clamp(ab, 32, 165);\n"
+                  "    ui_accent_valid = true;\n"
                   "\n"
                   "    bool changed = (nt[0] != aa_target_top[0] || nt[1] != aa_target_top[1] || nt[2] != aa_target_top[2] ||\n"
                   "                    nb[0] != aa_target_bot[0] || nb[1] != aa_target_bot[1] || nb[2] != aa_target_bot[2]);\n"
@@ -2684,26 +2690,27 @@ jobs:
                   '    return true;\n'
               ),
               (
-                  '                linedes.line_color = global_settings.lss_color;\n'
-                  '                linedes.line_end_color = global_settings.lse_color;\n'
+                  '            is_selected = true;\n'
+                  '        }\n'
                   ,
-                  '                linedes.line_color = global_settings.lss_color;\n'
-                  '                linedes.line_end_color = global_settings.lse_color;\n'
-                  '#if defined(XDUOO_X3II) && defined(HAVE_ALBUMART)\n'
-                  '                if (screen == SCREEN_MAIN)\n'
+                  '            is_selected = true;\n'
+                  '#if defined(XDUOO_X3II) && defined(HAVE_LCD_COLOR) && defined(HAVE_ALBUMART)\n'
+                  '            if (screen == SCREEN_MAIN)\n'
+                  '            {\n'
+                  '                unsigned char _sr, _sg, _sb;\n'
+                  '                extern bool x3ii_get_ui_accent(unsigned char *r, unsigned char *g, unsigned char *b);\n'
+                  '                if (x3ii_get_ui_accent(&_sr, &_sg, &_sb))\n'
                   '                {\n'
-                  '                    unsigned char _sr, _sg, _sb;\n'
-                  '                    extern bool x3ii_get_ui_accent(unsigned char *r, unsigned char *g, unsigned char *b);\n'
-                  '                    if (x3ii_get_ui_accent(&_sr, &_sg, &_sb))\n'
-                  '                    {\n'
-                  '                        linedes.line_color = LCD_RGBPACK(_sr + 22 > 255 ? 255 : _sr + 22,\n'
-                  '                                                         _sg + 22 > 255 ? 255 : _sg + 22,\n'
-                  '                                                         _sb + 22 > 255 ? 255 : _sb + 22);\n'
-                  '                        linedes.line_end_color = LCD_RGBPACK(_sr / 2, _sg / 2, _sb / 2);\n'
-                  '                        linedes.text_color = LCD_RGBPACK(0xFF, 0xFF, 0xFF);\n'
-                  '                    }\n'
+                  '                    style = STYLE_GRADIENT;\n'
+                  '                    linedes.line_color = LCD_RGBPACK(_sr + 22 > 255 ? 255 : _sr + 22,\n'
+                  '                                                     _sg + 22 > 255 ? 255 : _sg + 22,\n'
+                  '                                                     _sb + 22 > 255 ? 255 : _sb + 22);\n'
+                  '                    linedes.line_end_color = LCD_RGBPACK(_sr / 2, _sg / 2, _sb / 2);\n'
+                  '                    linedes.text_color = LCD_RGBPACK(0xFF, 0xFF, 0xFF);\n'
                   '                }\n'
+                  '            }\n'
                   '#endif\n'
+                  '        }\n'
               ),
           ])
           # 37. Smart Resume: rewind 2.5s when resuming after a pause > 10 minutes
