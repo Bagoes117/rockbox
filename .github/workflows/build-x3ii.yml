@@ -432,12 +432,15 @@ jobs:
                   "\n"
                   "bool x3ii_get_ui_accent(unsigned char *r, unsigned char *g, unsigned char *b)\n"
                   "{\n"
-                  "    if (!aa_bg_last_bmp || !audio_status())\n"
+                  "    if (!audio_status())\n"
                   "        return false;\n"
-                  "    /* Darken dominant album art hue for crisp sub-menu header readability */\n"
-                  "    *r = (unsigned char)x3ii_clamp(((int)aa_top_rgb[0] * 3) / 4 + 10, 26, 78);\n"
-                  "    *g = (unsigned char)x3ii_clamp(((int)aa_top_rgb[1] * 3) / 4 + 10, 30, 82);\n"
-                  "    *b = (unsigned char)x3ii_clamp(((int)aa_top_rgb[2] * 3) / 4 + 14, 38, 96);\n"
+                  "    int tr = aa_target_top[0], tg = aa_target_top[1], tb = aa_target_top[2];\n"
+                  "    if (tr == 48 && tg == 52 && tb == 62)\n"
+                  "        return false;\n"
+                  "    /* Boost darkened aa_target_top (52%) so album art hue is vividly visible across UI */\n"
+                  "    *r = (unsigned char)x3ii_clamp((tr * 14) / 10, 24, 152);\n"
+                  "    *g = (unsigned char)x3ii_clamp((tg * 14) / 10, 24, 152);\n"
+                  "    *b = (unsigned char)x3ii_clamp((tb * 14) / 10, 28, 162);\n"
                   "    return true;\n"
                   "}\n"
                   "\n"
@@ -2645,7 +2648,7 @@ jobs:
                   '        linedes.line_color = LCD_RGBPACK(_ar, _ag, _ab);\n'
                   '        linedes.text_color = (list->title_color >= 0)\n'
                   '            ? (unsigned)list->title_color\n'
-                  '            : LCD_RGBPACK(0xFF, 0xD8, 0x8A);\n'
+                  '            : (_has_acc ? LCD_RGBPACK(0xFF, 0xFF, 0xFF) : LCD_RGBPACK(0xFF, 0xD8, 0x8A));\n'
                   '    }\n'
                   '    else if (list->title_color >= 0)\n'
                   '        linedes.style |= (STYLE_COLORED|list->title_color);\n'
@@ -2666,17 +2669,41 @@ jobs:
                   '    {\n'
                   '        unsigned old_fg = display->get_foreground();\n'
                   '        unsigned _div_c = _has_acc\n'
-                  '            ? LCD_RGBPACK(_ar + 32 > 255 ? 255 : _ar + 32,\n'
-                  '                          _ag + 38 > 255 ? 255 : _ag + 38,\n'
-                  '                          _ab + 46 > 255 ? 255 : _ab + 46)\n'
+                  '            ? LCD_RGBPACK(_ar + 58 > 255 ? 255 : _ar + 58,\n'
+                  '                          _ag + 58 > 255 ? 255 : _ag + 58,\n'
+                  '                          _ab + 62 > 255 ? 255 : _ab + 62)\n'
                   '            : LCD_RGBPACK(0x52, 0x72, 0x9C);\n'
                   '        display->set_foreground(_div_c);\n'
                   '        display->hline(0, title_text_vp->width - 1, title_text_vp->height - 1);\n'
+                  '        if (_has_acc && title_text_vp->height > 1)\n'
+                  '            display->hline(0, title_text_vp->width - 1, title_text_vp->height - 2);\n'
                   '        display->set_foreground(old_fg);\n'
                   '    }\n'
                   '#endif\n'
                   '\n'
                   '    return true;\n'
+              ),
+              (
+                  '                linedes.line_color = global_settings.lss_color;\n'
+                  '                linedes.line_end_color = global_settings.lse_color;\n'
+                  ,
+                  '                linedes.line_color = global_settings.lss_color;\n'
+                  '                linedes.line_end_color = global_settings.lse_color;\n'
+                  '#if defined(XDUOO_X3II) && defined(HAVE_ALBUMART)\n'
+                  '                if (screen == SCREEN_MAIN)\n'
+                  '                {\n'
+                  '                    unsigned char _sr, _sg, _sb;\n'
+                  '                    extern bool x3ii_get_ui_accent(unsigned char *r, unsigned char *g, unsigned char *b);\n'
+                  '                    if (x3ii_get_ui_accent(&_sr, &_sg, &_sb))\n'
+                  '                    {\n'
+                  '                        linedes.line_color = LCD_RGBPACK(_sr + 22 > 255 ? 255 : _sr + 22,\n'
+                  '                                                         _sg + 22 > 255 ? 255 : _sg + 22,\n'
+                  '                                                         _sb + 22 > 255 ? 255 : _sb + 22);\n'
+                  '                        linedes.line_end_color = LCD_RGBPACK(_sr / 2, _sg / 2, _sb / 2);\n'
+                  '                        linedes.text_color = LCD_RGBPACK(0xFF, 0xFF, 0xFF);\n'
+                  '                    }\n'
+                  '                }\n'
+                  '#endif\n'
               ),
           ])
           # 37. Smart Resume: rewind 2.5s when resuming after a pause > 10 minutes
