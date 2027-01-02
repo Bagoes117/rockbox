@@ -421,6 +421,15 @@ jobs:
                   "    x3ii_curr_vp_y = vp_y;\n"
                   "}\n"
                   "\n"
+                  "static int x3ii_clamp(int v, int lo, int hi)\n"
+                  "{\n"
+                  "    if (v < lo)\n"
+                  "        return lo;\n"
+                  "    if (v > hi)\n"
+                  "        return hi;\n"
+                  "    return v;\n"
+                  "}\n"
+                  "\n"
                   "bool x3ii_get_ui_accent(unsigned char *r, unsigned char *g, unsigned char *b)\n"
                   "{\n"
                   "    if (!aa_bg_last_bmp || !audio_status())\n"
@@ -430,15 +439,6 @@ jobs:
                   "    *g = (unsigned char)x3ii_clamp(((int)aa_top_rgb[1] * 3) / 4 + 10, 30, 82);\n"
                   "    *b = (unsigned char)x3ii_clamp(((int)aa_top_rgb[2] * 3) / 4 + 14, 38, 96);\n"
                   "    return true;\n"
-                  "}\n"
-                  "\n"
-                  "static int x3ii_clamp(int v, int lo, int hi)\n"
-                  "{\n"
-                  "    if (v < lo)\n"
-                  "        return lo;\n"
-                  "    if (v > hi)\n"
-                  "        return hi;\n"
-                  "    return v;\n"
                   "}\n"
                   "\n"
                   "static int x3ii_lerp_smooth(int a, int b, int s)\n"
@@ -2718,7 +2718,7 @@ jobs:
                   '    {\n'
                   '        struct mp3entry *id3 = audio_current_track();\n'
                   '        if (id3 && id3->elapsed > 3000)\n'
-                  '            audio_ff_rewind(-2500);\n'
+                  '            audio_ff_rewind(id3->elapsed - 2500);\n'
                   '    }\n'
                   '    x3ii_paused_at_tick = 0;\n'
                   '#endif\n'
